@@ -36,6 +36,8 @@ export interface Approach<I> {
   readonly complexity: Complexity;
   /** What the complexity means for this specific run, computed from the trace. */
   readonly complexityNote?: (trace: Trace) => string | null;
+  /** The "work" counted for the operations-vs-input-size chart. Defaults to steps executed. */
+  readonly metric?: { readonly label: string; readonly of: (trace: Trace) => number };
   readonly run: (input: I) => Trace;
   /** Extra precondition for this approach (e.g. "array must be sorted"). Returns an error or null. */
   readonly precondition?: (input: I) => string | null;
@@ -56,21 +58,23 @@ export interface InputSchema<I> {
   readonly fields: readonly InputField[];
   readonly toRaw: (input: I) => Record<string, string>;
   readonly parse: (raw: Record<string, string>) => ParseResult<I>;
-  readonly random: (size: number) => I;
+  /** Random input of a given size. `rand` makes it reproducible. */
+  readonly random: (size: number, rand?: () => number) => I;
   readonly sizeRange: readonly [number, number];
+  /** What "size" means for this problem, e.g. "n" or "array length". */
+  readonly sizeLabel?: string;
 }
 
 export interface Problem<I> {
   readonly id: string;
   readonly title: string;
-  readonly category: CategoryId;
   readonly description: string;
   readonly defaultInput: I;
   readonly input: InputSchema<I>;
   readonly approaches: readonly Approach<I>[];
+  /** How the approaches differ, shown in the comparison card. */
+  readonly comparison?: string;
 }
-
-export type CategoryId = "foundations" | "data-structures" | "algorithms" | "techniques";
 
 // Problems are stored heterogeneously; the app treats inputs as opaque values it
 // hands back to the same problem's functions.
