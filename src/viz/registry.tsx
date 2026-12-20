@@ -2,6 +2,12 @@ import type { ComponentType } from "react";
 import type { Speed } from "../engine/player";
 import type { Structure } from "../engine/types";
 import { ArrayView } from "./array/ArrayView";
+import { GraphView } from "./graph/GraphView";
+import { HashMapView } from "./hash-map/HashMapView";
+import { LinkedListView } from "./linked-list/LinkedListView";
+import { QueueView } from "./queue/QueueView";
+import { StackView } from "./stack/StackView";
+import { TreeView } from "./tree/TreeView";
 
 export interface VizProps<S extends Structure = Structure> {
   structure: S;
@@ -21,6 +27,12 @@ type Registry = { [K in Structure["kind"]]: ComponentType<VizProps<Extract<Struc
  */
 export const VISUALIZERS: Registry = {
   array: ArrayView,
+  linkedList: LinkedListView,
+  stack: StackView,
+  queue: QueueView,
+  hashMap: HashMapView,
+  tree: TreeView,
+  graph: GraphView,
 };
 
 export function StructureView(props: VizProps) {
