@@ -1,7 +1,7 @@
 {
   "name": "void-dsa",
   "productName": "VoidDSA",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "VoidDSA: learn data structures & algorithms by watching every line of code execute, on Windows and Android",
   "author": "Sathya Narayanan M",
   "license": "MIT",

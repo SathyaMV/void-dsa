@@ -1,0 +1,209 @@
+name: Release
+
+# Push a tag like v1.0.0 to build, test and publish both apps.
+# "Run workflow" (workflow_dispatch) builds and tests without publishing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - name: Tag matches package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v=$(node -p "require('./package.json').version")
+          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} does not match package.json version $v"; exit 1; }
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run parity
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build installer and portable zip
+        run: |
+          npm run build
+          npx electron-builder --win --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Smoke test the packaged app
+        shell: pwsh
+        run: |
+          $report = "$env:RUNNER_TEMP\smoke.json"
+          $shot = "$env:GITHUB_WORKSPACE\windows-smoke.png"
+          $p = Start-Process -FilePath "release\win-unpacked\VoidDSA.exe" -ArgumentList "--smoke-test","--smoke-report=$report","--smoke-shot=$shot" -Wait -PassThru
+          Get-Content $report
+          if ($p.ExitCode -ne 0) { throw "Smoke test failed with exit code $($p.ExitCode)" }
+      - name: Test the installer (silent install, launch, uninstall)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem release\VoidDSA-Setup-*.exe | Select-Object -First 1
+          $dir = "$env:RUNNER_TEMP\VoidDSA-installed"
+          $i = Start-Process -FilePath $setup.FullName -ArgumentList "/S","/D=$dir" -Wait -PassThru
+          if ($i.ExitCode -ne 0) { throw "Installer failed with exit code $($i.ExitCode)" }
+          $report = "$env:RUNNER_TEMP\smoke-installed.json"
+          $p = Start-Process -FilePath "$dir\VoidDSA.exe" -ArgumentList "--smoke-test","--smoke-report=$report" -Wait -PassThru
+          Get-Content $report
+          if ($p.ExitCode -ne 0) { throw "Installed app failed its smoke test" }
+          $u = Start-Process -FilePath "$dir\Uninstall VoidDSA.exe" -ArgumentList "/S" -Wait -PassThru
+          Write-Output "Uninstaller exit code: $($u.ExitCode)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            release/VoidDSA-Setup-*.exe
+            release/VoidDSA-*-win-x64.zip
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke
+          path: windows-smoke.png
+          retention-days: 30
+
+  android:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - name: Build web app and copy into Android
+        run: |
+          npx vite build
+          npx cap sync android
+      - name: Restore signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.VOIDDSA_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "::error::Repository secret VOIDDSA_KEYSTORE_B64 is not set"; exit 1; fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/voiddsa-release.jks"
+          echo "VOIDDSA_KEYSTORE=$RUNNER_TEMP/voiddsa-release.jks" >> "$GITHUB_ENV"
+      - name: Build signed APK
+        working-directory: android
+        env:
+          VOIDDSA_KEYSTORE_PASSWORD: ${{ secrets.VOIDDSA_KEYSTORE_PASSWORD }}
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+      - name: Verify signature and name the APK
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/apksigner verify --print-certs "$APK" | grep -i "SHA-1"
+          cp "$APK" "VoidDSA-$(node -p "require('./package.json').version").apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: VoidDSA-*.apk
+          retention-days: 30
+
+  android-test:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install and launch on an Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            adb install -r VoidDSA-*.apk
+            adb logcat -c
+            adb shell am start -W -n com.voiddsa.app/.MainActivity
+            sleep 20
+            adb shell pidof com.voiddsa.app
+            adb exec-out screencap -p > android-launch.png
+            adb shell uiautomator dump /sdcard/ui.xml && adb pull /sdcard/ui.xml ui.xml || true
+            adb logcat -d > logcat.txt
+            if grep -q "FATAL EXCEPTION" logcat.txt; then grep -A 30 "FATAL EXCEPTION" logcat.txt; exit 1; fi
+            grep -q "Visualize it step by step" ui.xml && echo "WebView rendered the Binary Search lesson" || echo "::warning::Lesson text not found in the accessibility dump; check android-launch.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-test
+          path: |
+            android-launch.png
+            ui.xml
+            logcat.txt
+          retention-days: 30
+
+  publish:
+    needs: [windows, android, android-test]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: VoidDSA ${{ github.ref_name }}
+          generate_release_notes: true
+          body: |
+            ## Install
+
+            **Windows:** download `VoidDSA-Setup-*.exe` and run it (or unzip the portable `VoidDSA-*-win-x64.zip`). The app isn't code-signed, so SmartScreen may warn: choose *More info* → *Run anyway*. To update, run the newer installer; your progress is kept.
+
+            **Android:** download `VoidDSA-*.apk` on your phone and open it (allow *Install unknown apps* for your browser or Files app). Newer APKs install over the old one and keep your progress.
+
+            Both builds were tested automatically before publishing: the Windows app and installer ran a smoke test, and the APK was installed and launched on an Android 14 emulator.
+          files: |
+            dist-artifacts/windows/*
+            dist-artifacts/android/*
