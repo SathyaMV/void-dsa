@@ -1,0 +1,7 @@
+{
+  "appId": "com.voiddsa.app",
+  "appName": "VoidDSA",
+  "webDir": "dist",
+  "backgroundColor": "#0f1218",
+  "android": { "allowMixedContent": false, "captureInput": true, "webContentsDebuggingEnabled": false }
+}
