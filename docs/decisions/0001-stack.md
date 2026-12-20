@@ -25,3 +25,8 @@ The app has to run on Windows and Android from one codebase, with an IDE-grade c
 
 - One web build (`dist/`) runs everywhere. Platform code lives only in `electron/` and `android/`.
 - The Windows build is ~100 MB (Chromium). That's acceptable for a desktop learning app.
+
+## Update (v1.0.0)
+
+- Electron moved from 38 to 45 to pick up security fixes reported by `npm audit`. The shipped dependencies have no known vulnerabilities; the remaining advisories are in build-time tools only.
+- Releases are built and tested entirely in GitHub Actions (`release.yml`), including the Windows installer, unlike VoidDraw where the Windows zip is built locally.

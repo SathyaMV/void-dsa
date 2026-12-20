@@ -27,13 +27,25 @@ export function ArrayView({ structure: s, focus, preview, speed }: VizProps<Arra
   const barMax = 120;
   const cellH = bars ? barMax : cell;
 
-  const rows = new Map<number, number>();
-  const pointerRows = s.pointers.map((p) => {
-    const r = rows.get(p.index) ?? 0;
-    rows.set(p.index, r + 1);
-    return r;
-  });
-  const maxRows = s.pointers.length ? Math.max(1, ...rows.values()) : 0;
+  // Stack pointer labels into rows so that no two labels overlap, even when the
+  // cells are narrow (phones) and neighbouring indexes have long names.
+  const labelHalf = (p: (typeof s.pointers)[number]) => {
+    const text = p.name.length + (p.index < 0 || p.index >= n ? ` = ${p.index}`.length : 0);
+    return (text * 7.4 + 12) / 2;
+  };
+  const pointerRows: number[] = new Array(s.pointers.length).fill(0);
+  const rowEnds: number[] = [];
+  s.pointers
+    .map((p, k) => ({ p, k, cx: x(p.index) + cell / 2 }))
+    .sort((a, b) => a.cx - b.cx || a.k - b.k)
+    .forEach(({ p, k, cx }) => {
+      const left = cx - labelHalf(p);
+      let r = rowEnds.findIndex((end) => end + 4 <= left);
+      if (r < 0) r = rowEnds.length;
+      rowEnds[r] = cx + labelHalf(p);
+      pointerRows[k] = r;
+    });
+  const maxRows = s.pointers.length ? Math.max(1, rowEnds.length) : 0;
   const isFocus = (id: string) => focus.has(id);
   const top = s.range ? 30 : 8;
   const indexH = 18;

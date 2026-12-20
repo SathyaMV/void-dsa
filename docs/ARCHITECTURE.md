@@ -43,7 +43,7 @@ interface TraceEvent {
 }
 ```
 
-Why full snapshots instead of diffs: inputs are capped (≤16 elements, ≤5000 events), so snapshots are cheap. Previous Step and seeking become exact by construction: we just render an earlier event. Events are deep-frozen.
+Why full snapshots instead of diffs: inputs are capped (small inputs, ≤5000 events, `TraceLimitError` beyond), so snapshots are cheap. Previous Step and seeking become exact by construction: we just render an earlier event. Events are deep-frozen.
 
 ## Step markers: one trace, three languages
 
@@ -56,19 +56,29 @@ const mid = Math.floor((left + right) / 2); // @step compute-mid
 mid = (left + right) // 2  # @step compute-mid
 ```
 
-`parseSource()` strips the markers and builds `lineOf[stepId]` and `stepsOn[line]`. One line can carry several ids (for example a `for` loop's init, check and increment). Switching language keeps the cursor and only swaps the code and the line map.
+`parseSource()` strips the markers and builds `lineOf[stepId]`, `rangeOf[stepId]` and `stepsOn[line]`. One line can carry several ids (for example a `for` loop's init, check and increment). A step that spans several lines in one language marks the extra lines with `@step+ id` (Java's three-line swap is one step, like `[a, b] = [b, a]` in JS). Switching language keeps the cursor and only swaps the code and the line map.
+
+### Variables per language
+
+A `VarEntry` is `{ value, kind, blockEnded?, alt?, absentIn? }`:
+
+- `blockEnded`: a block-scoped variable (JS `let`/`const`, Java locals) whose block has ended; Python keeps it.
+- `absentIn`: the variable doesn't exist in that language at this moment (for example a Python `for` variable when the range was empty).
+- `alt`: a different value in some languages (after `for (let j…)` ends, JS and Java have no `j`, while Python's `j` keeps the last value from the range).
+
+`kit.ts` has helpers (`loopVar`, `loopVarS`) so traces get this right without thinking about it, and `effectiveValue` / `formatVar` read it for the current language. The recorder diffs variables **within the same call frame**, so in recursion a caller's `n` isn't reported as "changed" when a callee returns.
 
 Language differences that change behavior are part of the trace, not hidden. Example: `mid` is block-scoped in JS and Java, so at the loop check the trace marks it `blockEnded`. The inspector shows it as *out of scope* in JS and Java and *still in scope* in Python, and the next assignment reads as "created" in JS/Java but "4 → 7" in Python.
 
 ## Proving the trace matches the real code
 
-`scripts/lang-parity.ts` (run in CI):
+`scripts/parity/` (`npm run parity`, run in CI) has one target per approach:
 
 1. evaluates the exact `.js` file shown in the app;
 2. runs the `.py` file under `sys.settrace`, maps executed line numbers to step ids, and checks that the sequence **equals** the trace's sequence of step ids;
 3. compiles and runs the `.java` file with a small harness;
 
-and checks that all three results equal the trace engine's result on 120+ generated and edge-case inputs.
+and checks that all three results equal the trace engine's result on 80+ seeded random and edge-case inputs per approach (about 3,500 cases in total).
 
 ## Explanations
 
@@ -77,9 +87,11 @@ Each step has a `StepDef`:
 - `label`: a short title ("Find the middle")
 - `why`: a static, beginner-friendly reason the line exists
 - `explain(event, { lang })`: dynamic text built from the event's values (`mid = Math.floor((0 + 9) / 2) = Math.floor(4.5) = 4`)
+
+Step definitions live next to the trace in `trace.ts` (Binary Search keeps them in `explain.ts`).
 - `langNotes`: per-language syntax notes
 
-A unit test renders every explanation for every event of hundreds of inputs in all three languages, and fails on `undefined`, `NaN` or missing values.
+`tests/unit/approaches.test.ts` runs every approach of every problem on many inputs and renders every explanation in all three languages. It fails on `undefined`, `NaN` or `[object …]` in any explanation or variable, on missing step definitions or lines, and on input fixes that don't work.
 
 ## Hover and click on code lines
 
@@ -89,13 +101,12 @@ A unit test renders every explanation for every event of hundreds of inputs in a
 ## Adding an algorithm
 
 1. `src/algorithms/<name>/code/`: write the JS, Java and Python files with `@step` markers.
-2. `trace.ts`: mirror the code. One `r.step(id, …)` per marked line execution, in real execution order.
-3. `explain.ts`: one `StepDef` per step id.
-4. `index.ts`: export the `Approach` (sources, steps, complexity, `run`).
-5. Register it under a problem in `catalog.ts` and link the topic.
-6. Add it to `scripts/lang-parity.ts`.
+2. `trace.ts`: mirror the code. One `r.step(id, …)` per marked line execution, in real execution order, plus one `StepDef` per step id.
+3. `index.ts`: export the `Approach` (sources, steps, complexity, `run`, optional `precondition` and `fix`).
+4. Add it to a problem in `src/algorithms/problems/` and link it from a topic's lesson in `src/content/topics.ts`.
+5. Add a parity target in `scripts/parity/targets/`.
 
-The unit tests check that every step id has a definition and a line in all three languages.
+The generic unit and e2e suites pick it up automatically: every step needs a definition and a line in all three languages, and every lesson link must visualize to the end.
 
 ## Adding a data structure visualizer
 
@@ -105,6 +116,6 @@ The unit tests check that every step id has a definition and a line in all three
 
 ## Platform shells
 
-- **Windows (Electron).** Serves `dist/` from a privileged `app://` scheme (same approach as VoidDraw), so storage and fonts behave like a normal site. Sandboxed renderer, context isolation, no node integration, external links go to the default browser. Packaged by electron-builder as an NSIS installer and a portable zip.
-- **Android (Capacitor 7).** The same `dist/` runs in the WebView. Release signing is read from environment variables (see the README); `versionCode` comes from CI.
+- **Windows (Electron).** Serves `dist/` from a privileged `app://` scheme (same approach as VoidDraw), so storage and fonts behave like a normal site. Sandboxed renderer, context isolation, no node integration, a single-instance lock, external links go to the default browser. Packaged by electron-builder as an NSIS installer and a portable zip. `--smoke-test` runs a hidden end-to-end check with a throwaway profile; the release workflow runs it on the unpacked build and on the installed app.
+- **Android (Capacitor 7).** The same `dist/` runs in the WebView. The hardware back button closes the topic drawer, then goes back to the Code tab, then from Visualize to Learn, then minimizes the app. Release signing is read from environment variables (see the README); `versionCode` comes from CI. The release workflow installs and launches the APK on an emulator before publishing.
 - **Layouts** are chosen by viewport: desktop (≥900px) is a resizable two-panel IDE; phone portrait uses Code / Visual / State tabs plus an explanation dock and touch controls; phone landscape (height ≤560px) uses a split screen that can be toggled.
