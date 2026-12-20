@@ -4,14 +4,14 @@ import { editorLine, explanationLine, fresh, stepCount } from "./helpers";
 test.beforeEach(async ({ page }) => fresh(page));
 
 test("phone: tabs, touch controls and the explanation dock", async ({ page }) => {
-  await expect(page.getByRole("tab", { name: "Code" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "Code", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.getByTestId("next").tap();
   await page.getByTestId("next").tap();
   expect(await editorLine(page)).toBe(await explanationLine(page));
-  await page.getByRole("tab", { name: "Visual" }).tap();
-  await expect(page.getByTestId("array-viz")).toBeVisible();
+  await page.getByRole("tab", { name: "Visual", exact: true }).tap();
+  await expect(page.getByTestId("array-arr")).toBeVisible();
   await expect(page.locator("[data-pointer=right]")).toHaveAttribute("data-index", "9");
-  await page.getByRole("tab", { name: "State" }).tap();
+  await page.getByRole("tab", { name: "State", exact: true }).tap();
   await expect(page.getByTestId("variables")).toContainText("right");
   expect((await stepCount(page)).cur).toBe(3);
   // Collapse and expand the explanation.
@@ -30,7 +30,7 @@ test("phone landscape: split view shows code and visualization together", async 
   await page.setViewportSize({ width: 915, height: 412 });
   await expect(page.locator(".landscape")).toBeVisible();
   await expect(page.locator(".cm-editor")).toBeVisible();
-  await expect(page.getByTestId("array-viz")).toBeVisible();
+  await expect(page.getByTestId("array-arr")).toBeVisible();
   await page.getByRole("button", { name: "Split screen" }).tap();
-  await expect(page.getByRole("tab", { name: "Visual" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Visual", exact: true })).toBeVisible();
 });

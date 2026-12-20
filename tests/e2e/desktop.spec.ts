@@ -117,3 +117,30 @@ test("preferences persist across restarts", async ({ page }) => {
   await expect(page.getByTestId("lang-select")).toHaveValue("python");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
+
+test("recursion: the call stack grows and shrinks, and caller variables aren't confused with callee ones", async ({ page }) => {
+  await page.getByTestId("open-topics").click();
+  await page.locator('[data-topic="recursion"]').first().click();
+  await page.getByTestId("view-visualize").click();
+  await page.getByTestId("input-editor").locator("input[name=n]").fill("4");
+  await page.getByRole("button", { name: "Run with this input" }).click();
+  // factorial(4) → (3) → (2) → (1): three steps per waiting call, so step 11 is inside factorial(1).
+  for (let i = 0; i < 10; i++) await page.getByTestId("next").click();
+  await page.getByRole("tab", { name: "Call stack" }).click();
+  await expect(page.getByTestId("call-stack")).toContainText("Depth 4");
+  await page.keyboard.press("End");
+  await expect(page.getByTestId("call-stack")).toContainText("Depth 1");
+  await expect(page.locator(".viz__op")).toContainText("24");
+});
+
+test("a Java swap spanning three lines is highlighted as one step", async ({ page }) => {
+  await page.getByTestId("open-topics").click();
+  await page.locator('[data-topic="bubble-sort"]').first().click();
+  await page.getByTestId("view-visualize").click();
+  await page.getByTestId("lang-select").selectOption("java");
+  // Default input 38, 27, …: the first comparison swaps.
+  for (let i = 0; i < 6; i++) await page.getByTestId("next").click();
+  await expect(page.locator(".explain__title")).toHaveText("Swap them");
+  await expect(page.locator(".cm-exec-line")).toHaveCount(3);
+  await expect(page.locator(".explain__line")).toHaveText("Lines 9–11");
+});

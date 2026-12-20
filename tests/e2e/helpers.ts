@@ -29,9 +29,17 @@ export async function stepCount(page: Page): Promise<{ cur: number; total: numbe
   return { cur: cur ?? 0, total: total ?? 0 };
 }
 
+/** Clean start on the Binary Search visualization (the app opens on its lesson). */
 export async function fresh(page: Page) {
   await page.goto("/");
   await page.evaluate(() => localStorage.clear());
   await page.reload();
+  await expect(page.getByTestId("lesson")).toBeVisible();
+  await page.getByTestId("view-visualize").click();
   await expect(page.locator(".cm-editor")).toBeVisible();
+}
+
+export async function openTopic(page: Page, topicId: string) {
+  await page.getByTestId("open-topics").click();
+  await page.locator(`[data-topic="${topicId}"]`).first().click();
 }
