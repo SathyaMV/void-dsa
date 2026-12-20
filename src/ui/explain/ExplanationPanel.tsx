@@ -1,26 +1,30 @@
-import { formatValue } from "../../engine/format";
+import { formatVar } from "../../engine/format";
 import { useApp } from "../../state/store";
 import { describeFocus, joinList, useCurrent } from "../hooks";
 import { IconChevron } from "../icons";
 import { explainEvent } from "./explainEvent";
-import { languageChanges } from "./changes";
+import { languageChanges, prevInFrame } from "./changes";
 import { RichText } from "./RichText";
 
 /** What the current line just did, generated from the live execution state. */
 export function ExplanationPanel({ collapsible = false }: { collapsible?: boolean }) {
-  const { event, approach, lang, line, trace, input } = useCurrent();
+  const { event, approach, lang, range, trace, input } = useCurrent();
   const open = useApp((s) => s.explainOpen);
   const setUi = useApp((s) => s.setUi);
   if (!event || !trace) return null;
   const ex = explainEvent(approach, event, lang, input, trace.events);
   const isOpen = !collapsible || open;
   const visual = describeFocus(event.focus);
-  const changes = languageChanges(event, trace.events[event.index - 1], lang);
+  const changes = languageChanges(event, prevInFrame(trace.events, event.index), lang);
+  const fmt = (name: string, value: unknown) => {
+    const text = formatVar({ value: value as never, kind: event.vars[name]?.kind ?? "int" }, lang);
+    return text.length > 60 ? `${text.slice(0, 57)}…` : text;
+  };
 
   return (
     <section className={`explain ${isOpen ? "is-open" : ""}`} aria-live="polite" data-testid="explanation">
       <header className="explain__head" onClick={collapsible ? () => setUi({ explainOpen: !open }) : undefined}>
-        <span className="explain__line">Line {line ?? "?"}</span>
+        <span className="explain__line">{range ? (range[0] === range[1] ? `Line ${range[0]}` : `Lines ${range[0]}–${range[1]}`) : "Line ?"}</span>
         <h2 className="explain__title">{ex.label}</h2>
         <span className="explain__step muted">
           Step {event.index + 1} of {trace.events.length}
@@ -36,20 +40,20 @@ export function ExplanationPanel({ collapsible = false }: { collapsible?: boolea
           <p className="explain__what">
             <RichText text={ex.what} />
           </p>
-          {changes.length > 0 && event.index > 0 && (
+          {changes.length > 0 && (
             <ul className="explain__changes" aria-label="Changed variables">
               {changes.map((c) => (
                 <li key={c.name}>
                   <code>{c.name}</code>{" "}
                   {c.from === undefined ? (
                     <>
-                      created <span className="to">{formatValue(c.to, lang)}</span>
+                      created <span className="to">{fmt(c.name, c.to)}</span>
                     </>
-                  ) : c.to === undefined ? (
-                    <>removed</>
+                  ) : typeof c.to === "object" && c.to !== null ? (
+                    <>updated</>
                   ) : (
                     <>
-                      <span className="from">{formatValue(c.from, lang)}</span> → <span className="to">{formatValue(c.to, lang)}</span>
+                      <span className="from">{fmt(c.name, c.from)}</span> → <span className="to">{fmt(c.name, c.to)}</span>
                     </>
                   )}
                 </li>

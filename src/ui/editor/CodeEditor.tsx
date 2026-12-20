@@ -9,7 +9,8 @@ import { useEffect, useRef } from "react";
 import type { LanguageId } from "../../engine/types";
 
 interface Marks {
-  current: number | null;
+  /** Executing line range (a step may span several lines in one language). */
+  current: readonly [number, number] | null;
   hover: number | null;
   executable: ReadonlySet<number>;
 }
@@ -31,7 +32,7 @@ const lineDecorations = EditorView.decorations.compute([marksField], (state): De
     const classes: string[] = [];
     if (executable.has(n)) classes.push("cm-executable");
     if (n === hover) classes.push("cm-hover-line");
-    if (n === current) classes.push("cm-exec-line");
+    if (current && n >= current[0] && n <= current[1]) classes.push(n === current[0] ? "cm-exec-line" : "cm-exec-line cm-exec-cont");
     if (classes.length) b.add(state.doc.line(n).from, state.doc.line(n).from, Decoration.line({ class: classes.join(" ") }));
   }
   return b.finish();
@@ -52,7 +53,7 @@ const execGutter = gutter({
   class: "cm-exec-gutter",
   lineMarker: (view, line) => {
     const { current } = view.state.field(marksField);
-    return current !== null && view.state.doc.lineAt(line.from).number === current ? arrow : null;
+    return current !== null && view.state.doc.lineAt(line.from).number === current[0] ? arrow : null;
   },
   lineMarkerChange: (u) => u.transactions.some((tr) => tr.effects.some((e) => e.is(setMarks))),
   initialSpacer: () => arrow,
@@ -76,7 +77,7 @@ const langExtension = (lang: LanguageId) => (lang === "javascript" ? javascript(
 export interface CodeEditorProps {
   code: string;
   lang: LanguageId;
-  currentLine: number | null;
+  currentRange: readonly [number, number] | null;
   hoverLine: number | null;
   executableLines: ReadonlySet<number>;
   onHoverLine: (line: number | null, rect: DOMRect | null) => void;
@@ -134,8 +135,7 @@ export function CodeEditor(props: CodeEditorProps) {
       view.current = null;
     };
     // The editor is created once; later prop changes are applied below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+      }, []);
 
   // Language change: swap the document and the parser together.
   useEffect(() => {
@@ -150,16 +150,17 @@ export function CodeEditor(props: CodeEditorProps) {
   useEffect(() => {
     const v = view.current;
     if (!v) return;
-    v.dispatch({ effects: setMarks.of({ current: props.currentLine, hover: props.hoverLine, executable: props.executableLines }) });
-  }, [props.currentLine, props.hoverLine, props.executableLines, props.code]);
+    v.dispatch({ effects: setMarks.of({ current: props.currentRange, hover: props.hoverLine, executable: props.executableLines }) });
+  }, [props.currentRange, props.hoverLine, props.executableLines, props.code]);
 
   // Keep the executing line visible (only when it moves, not on hover).
   useEffect(() => {
     const v = view.current;
-    if (!v || props.currentLine === null || props.currentLine > v.state.doc.lines) return;
-    const effects: StateEffect<unknown>[] = [EditorView.scrollIntoView(v.state.doc.line(props.currentLine).from, { y: "nearest", yMargin: 48 })];
+    const first = props.currentRange?.[0] ?? null;
+    if (!v || first === null || first > v.state.doc.lines) return;
+    const effects: StateEffect<unknown>[] = [EditorView.scrollIntoView(v.state.doc.line(first).from, { y: "nearest", yMargin: 48 })];
     v.dispatch({ effects });
-  }, [props.currentLine, props.code]);
+  }, [props.currentRange?.[0], props.code]);
 
   return <div className="code-editor" ref={host} data-testid="code-editor" />;
 }

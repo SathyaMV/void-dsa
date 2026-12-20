@@ -8,7 +8,7 @@ import { CodeEditor } from "./CodeEditor";
 
 /** Code editor plus the hover explanation tooltip. */
 export function CodePanel({ touch = false }: { touch?: boolean }) {
-  const { approach, source, line, lang, trace, cursor, input } = useCurrent();
+  const { approach, source, range, lang, trace, cursor, input } = useCurrent();
   const hoverLine = useApp((s) => s.hoverLine);
   const setHoverLine = useApp((s) => s.setHoverLine);
   const runToLine = useApp((s) => s.runToLine);
@@ -47,7 +47,7 @@ export function CodePanel({ touch = false }: { touch?: boolean }) {
       <CodeEditor
         code={source.code}
         lang={lang}
-        currentLine={line}
+        currentRange={range}
         hoverLine={touch ? null : hoverLine}
         executableLines={executable}
         onHoverLine={onHoverLine}

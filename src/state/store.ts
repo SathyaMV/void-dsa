@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { findProblem, PROBLEMS } from "../algorithms/catalog";
+import { TOPICS, topicFor } from "../content/topics";
 import type { AnyApproach, AnyProblem } from "../algorithms/types";
 import * as P from "../engine/player";
 import { TraceLimitError } from "../engine/recorder";
@@ -9,6 +10,7 @@ import type { LanguageId, Trace } from "../engine/types";
 export type Theme = "dark" | "light";
 export type MobileTab = "code" | "visual" | "state";
 export type InspectorTab = "variables" | "stack" | "history";
+export type View = "learn" | "visualize";
 
 interface Prefs {
   lang: LanguageId;
@@ -25,6 +27,10 @@ interface Prefs {
   inspectorTab: InspectorTab;
   /** "problem/approach" -> learner reached the final step at least once. */
   completed: Record<string, true>;
+  /** Topic ids whose lesson has been opened. */
+  lessonsSeen: Record<string, true>;
+  topicId: string;
+  view: View;
 }
 
 interface Session {
@@ -43,6 +49,8 @@ interface Actions {
   setTheme(theme: Theme): void;
   setSpeed(speed: P.Speed): void;
   selectProblem(problemId: string, approachId?: string): void;
+  selectTopic(topicId: string, view?: View): void;
+  setView(view: View): void;
   selectApproach(approachId: string): void;
   setInput(input: unknown): void;
   next(): void;
@@ -61,7 +69,10 @@ interface Actions {
 
 export type AppState = Prefs & Session & Actions;
 
-const defaultProblem = PROBLEMS[0] as AnyProblem;
+const DEFAULT_TOPIC = "binary-search";
+const defaultLink = TOPICS[DEFAULT_TOPIC]?.links[0];
+const defaultProblem = (defaultLink && findProblem(defaultLink.problemId)) || (PROBLEMS[0] as AnyProblem);
+const defaultApproachId = defaultLink?.approachId ?? (defaultProblem.approaches[0] as AnyApproach).id;
 
 export function currentProblem(s: Pick<Prefs, "problemId">): AnyProblem {
   return findProblem(s.problemId) ?? defaultProblem;
@@ -123,7 +134,7 @@ export const useApp = create<AppState>()(
         theme: "dark",
         speed: 1,
         problemId: defaultProblem.id,
-        approachId: (defaultProblem.approaches[0] as AnyApproach).id,
+        approachId: defaultApproachId,
         inputs: {},
         splitRatio: 0.5,
         inspectorOpen: true,
@@ -131,6 +142,9 @@ export const useApp = create<AppState>()(
         landscapeSplit: true,
         inspectorTab: "variables",
         completed: {},
+        lessonsSeen: {},
+        topicId: DEFAULT_TOPIC,
+        view: "learn",
 
         trace: null,
         blocked: null,
@@ -150,7 +164,22 @@ export const useApp = create<AppState>()(
           const a = p.approaches.find((x) => x.id === approachId) ?? (p.approaches[0] as AnyApproach);
           rebuild({ problemId: p.id, approachId: a.id });
         },
-        selectApproach: (approachId) => rebuild({ approachId }),
+        selectApproach: (approachId) => {
+          const t = topicFor(get().problemId, approachId);
+          rebuild({ approachId, ...(t ? { topicId: t.id } : {}) });
+        },
+        selectTopic: (topicId, view = "learn") => {
+          const t = TOPICS[topicId];
+          if (!t) return;
+          const link = t.links[0];
+          const seen = { ...get().lessonsSeen, ...(view === "learn" ? { [topicId]: true as const } : {}) };
+          if (link) {
+            const p = findProblem(link.problemId) ?? defaultProblem;
+            const a = p.approaches.find((x) => x.id === link.approachId) ?? (p.approaches[0] as AnyApproach);
+            rebuild({ topicId, view, problemId: p.id, approachId: a.id, lessonsSeen: seen });
+          } else set({ topicId, view, lessonsSeen: seen });
+        },
+        setView: (view) => set({ view, playing: false, ...(view === "learn" ? { lessonsSeen: { ...get().lessonsSeen, [get().topicId]: true } } : {}) }),
         setInput: (input) => rebuild({ inputs: { ...get().inputs, [get().problemId]: input } }),
 
         next: () => move(P.next),
@@ -177,7 +206,12 @@ export const useApp = create<AppState>()(
     },
     {
       name: "void-dsa",
-      version: 1,
+      version: 2,
+      // v1 had no topics; keep the user's language/theme/speed and start fresh otherwise.
+      migrate: (old) => {
+        const o = (old ?? {}) as Partial<Prefs>;
+        return { lang: o.lang ?? "javascript", theme: o.theme ?? "dark", speed: o.speed ?? 1 } as Prefs;
+      },
       storage: createJSONStorage(() => localStorage),
       partialize: (s): Prefs => ({
         lang: s.lang,
@@ -192,6 +226,9 @@ export const useApp = create<AppState>()(
         landscapeSplit: s.landscapeSplit,
         inspectorTab: s.inspectorTab,
         completed: s.completed,
+        lessonsSeen: s.lessonsSeen,
+        topicId: s.topicId,
+        view: s.view,
       }),
       onRehydrateStorage: () => (state) => {
         // Build the first trace once saved preferences are loaded.

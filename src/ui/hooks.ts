@@ -20,7 +20,8 @@ export function useCurrent() {
     const source = approach.sources[lang];
     const event: TraceEvent | null = trace?.events[cursor] ?? null;
     const line = event ? (source.lineOf[event.stepId] ?? null) : null;
-    return { problem, approach, source, event, line, lang, trace, cursor, input: currentInput(sel) };
+    const range = event ? (source.rangeOf[event.stepId] ?? null) : null;
+    return { problem, approach, source, event, line, range, lang, trace, cursor, input: currentInput(sel) };
   }, [problemId, approachId, inputs, lang, trace, cursor]);
 }
 
@@ -69,7 +70,19 @@ export function useAutoClear(value: string | null, clear: () => void, ms = 3200)
 
 /** Human-readable names for visual element ids used in TraceEvent.focus. */
 export function describeFocus(focus: readonly string[]): string[] {
-  return focus.map((id) => {
+  const out = focus.map((id) => {
+    let n = /^node:(.+)$/.exec(id);
+    if (n) return "the highlighted node";
+    n = /^edge:(.+)$/.exec(id);
+    if (n) return "the highlighted link";
+    n = /^(item|key):/.exec(id);
+    if (n) return "the highlighted item";
+    n = /^bucket:[^:]+:(\d+)$/.exec(id);
+    if (n) return `bucket ${n[1]}`;
+    n = /^struct:(.+)$/.exec(id);
+    if (n) return `the ${n[1]}`;
+    n = /^(\w+):(top|front|rear)$/.exec(id);
+    if (n) return `the ${n[1]}'s ${n[2]}`;
     let m = /^pointer:(.+)$/.exec(id);
     if (m) return `the ${m[1]} pointer`;
     m = /^(\w+)\[(\d+)\]$/.exec(id);
@@ -82,6 +95,7 @@ export function describeFocus(focus: readonly string[]): string[] {
     if (m) return `the whole ${m[1]} array`;
     return id;
   });
+  return [...new Set(out)];
 }
 
 export function joinList(items: string[]): string {

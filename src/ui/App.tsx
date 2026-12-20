@@ -8,6 +8,8 @@ import { InputEditor } from "./input/InputEditor";
 import { Inspector } from "./inspector/Inspector";
 import { Selectors, TopBar, TopicDrawer } from "./layout/Chrome";
 import { ComplexityCard } from "./layout/ComplexityCard";
+import { CompareCard } from "./learn/Compare";
+import { LearnPanel } from "./learn/LearnPanel";
 import { VizPanel } from "./layout/VizPanel";
 
 export function App() {
@@ -16,7 +18,9 @@ export function App() {
   const theme = useApp((s) => s.theme);
   const mode = useLayoutMode();
   const landscapeSplit = useApp((s) => s.landscapeSplit);
+  const view = useApp((s) => s.view);
   const [menu, setMenu] = useState(false);
+  useBackButton(menu, () => setMenu(false));
   const notice = useApp((s) => s.notice);
   const setNotice = useApp((s) => s.setNotice);
   useAutoClear(notice, useCallback(() => setNotice(null), [setNotice]));
@@ -28,8 +32,18 @@ export function App() {
 
   return (
     <div className={`app app--${mode}`}>
-      <TopBar onMenu={() => setMenu(true)} showSplitToggle={mode === "mobile-landscape"} />
-      {mode === "desktop" ? <DesktopLayout /> : mode === "mobile-landscape" && landscapeSplit ? <LandscapeSplit /> : <MobileLayout />}
+      <TopBar onMenu={() => setMenu(true)} showSplitToggle={mode === "mobile-landscape"} compact={mode === "mobile-portrait"} />
+      {view === "learn" ? (
+        <main className="learn">
+          <LearnPanel />
+        </main>
+      ) : mode === "desktop" ? (
+        <DesktopLayout />
+      ) : mode === "mobile-landscape" && landscapeSplit ? (
+        <LandscapeSplit />
+      ) : (
+        <MobileLayout />
+      )}
       <TopicDrawer open={menu} onClose={() => setMenu(false)} />
       {notice && (
         <div className="toast" role="status">
@@ -40,14 +54,22 @@ export function App() {
   );
 }
 
+function Intro() {
+  const { approach, problem } = useCurrent();
+  return (
+    <div className="panel__intro">
+      <span className="panel__problem">{problem.title}</span>
+      <h1>{approach.label}</h1>
+      <p className="muted">{approach.summary}</p>
+    </div>
+  );
+}
+
 function VizSide() {
-  const { approach } = useCurrent();
+  const { problem } = useCurrent();
   return (
     <>
-      <div className="panel__intro">
-        <h1>{approach.label}</h1>
-        <p className="muted">{approach.summary}</p>
-      </div>
+      <Intro />
       <VizPanel />
       <ExplanationPanel />
       <details className="card" open>
@@ -58,6 +80,12 @@ function VizSide() {
         <summary>Complexity</summary>
         <ComplexityCard />
       </details>
+      {problem.approaches.length > 1 && (
+        <details className="card">
+          <summary>Compare approaches</summary>
+          <CompareCard />
+        </details>
+      )}
     </>
   );
 }
@@ -117,7 +145,7 @@ const MOBILE_TABS: { id: MobileTab; label: string }[] = [
 function MobileLayout() {
   const tab = useApp((s) => s.mobileTab);
   const setTab = useApp((s) => s.setMobileTab);
-  const { approach } = useCurrent();
+  const { problem } = useCurrent();
   return (
     <main className="mobile">
       <div className="mobile__selectors">
@@ -134,10 +162,7 @@ function MobileLayout() {
         {tab === "code" && <CodePanel touch />}
         {tab === "visual" && (
           <div className="mobile__scroll">
-            <div className="panel__intro">
-              <h1>{approach.label}</h1>
-              <p className="muted">{approach.summary}</p>
-            </div>
+            <Intro />
             <VizPanel />
             <details className="card">
               <summary>Input</summary>
@@ -147,6 +172,12 @@ function MobileLayout() {
               <summary>Complexity</summary>
               <ComplexityCard />
             </details>
+            {problem.approaches.length > 1 && (
+              <details className="card">
+                <summary>Compare approaches</summary>
+                <CompareCard />
+              </details>
+            )}
           </div>
         )}
         {tab === "state" && (
@@ -181,6 +212,42 @@ function LandscapeSplit() {
   );
 }
 
+/**
+ * Android back button (Capacitor) and browser back: close the drawer, then leave
+ * the Visualize view, then fall back to the platform default (minimise the app).
+ */
+function useBackButton(menuOpen: boolean, closeMenu: () => void) {
+  const state = useRef({ menuOpen, closeMenu });
+  state.current = { menuOpen, closeMenu };
+  useEffect(() => {
+    let remove: (() => void) | undefined;
+    let cancelled = false;
+    import("../platform/native").then(({ onBackButton }) => {
+      if (cancelled) return;
+      remove = onBackButton(() => {
+        const s = useApp.getState();
+        if (state.current.menuOpen) {
+          state.current.closeMenu();
+          return true;
+        }
+        if (s.view === "visualize" && s.mobileTab !== "code") {
+          s.setMobileTab("code");
+          return true;
+        }
+        if (s.view === "visualize") {
+          s.setView("learn");
+          return true;
+        }
+        return false;
+      });
+    });
+    return () => {
+      cancelled = true;
+      remove?.();
+    };
+  }, []);
+}
+
 function useKeyboardShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -188,6 +255,7 @@ function useKeyboardShortcuts() {
       if (el && (el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const s = useApp.getState();
+      if (s.view !== "visualize") return;
       if (e.key === " ") {
         e.preventDefault();
         if (s.playing) s.pause();

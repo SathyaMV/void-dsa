@@ -33,6 +33,7 @@ export function VizPanel() {
   if (!event) return <div className="viz" />;
 
   const compare = event.ops.find((o) => o.type === "compare");
+  const check = event.ops.find((o) => o.type === "check");
   const ret = event.ops.find((o) => o.type === "return");
 
   return (
@@ -54,7 +55,7 @@ export function VizPanel() {
         </div>
       </div>
 
-      <div className="viz__stage">
+      <div className={`viz__stage viz__stage--${event.viz.structures.length}`}>
         {event.viz.structures.map((s) => (
           <StructureView key={s.id} structure={s} focus={focus} preview={preview} speed={speed} />
         ))}
@@ -76,10 +77,16 @@ export function VizPanel() {
               <span className="op__result">{compare.result ? (lang === "python" ? "True" : "true") : lang === "python" ? "False" : "false"}</span>
             </motion.div>
           )}
+          {!compare && check && check.type === "check" && (
+            <motion.div key={`k${event.index}`} className={`op op--${check.result ? "yes" : "no"}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
+              <span className="op__text">{check.text}</span>
+              <span className="op__result">{check.result ? (lang === "python" ? "True" : "true") : lang === "python" ? "False" : "false"}</span>
+            </motion.div>
+          )}
           {ret && ret.type === "return" && (
-            <motion.div key={`r${event.index}`} className={`op ${ret.value === -1 ? "op--no" : "op--yes"}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
+            <motion.div key={`r${event.index}`} className={`op ${ret.value === -1 || ret.value === false ? "op--no" : "op--yes"}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
               <span className="op__label">return</span>
-              <span className="op__val">{formatValue(ret.value, lang)}</span>
+              <span className="op__val">{formatValue(ret.value, lang).slice(0, 80)}</span>
             </motion.div>
           )}
         </AnimatePresence>

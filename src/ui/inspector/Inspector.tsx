@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
-import { formatValue, isReferenceKind, typeLabel } from "../../engine/format";
+import { effectiveValue, formatValue, formatVar, isReferenceKind, typeLabel } from "../../engine/format";
 import type { LanguageId, TraceEvent } from "../../engine/types";
 import { type InspectorTab, useApp } from "../../state/store";
-import { languageChanges } from "../explain/changes";
+import { languageChanges, prevInFrame } from "../explain/changes";
 import { useCurrent } from "../hooks";
 
 const TABS: { id: InspectorTab; label: string }[] = [
@@ -51,8 +51,8 @@ export function Inspector({ embedded = false }: { embedded?: boolean }) {
 function Variables() {
   const { event, lang, trace } = useCurrent();
   if (!event || !trace) return <p className="empty">No execution yet.</p>;
-  const changed = new Map(languageChanges(event, trace.events[event.index - 1], lang).map((c) => [c.name, c]));
-  const names = Object.keys(event.vars);
+  const changed = new Map(languageChanges(event, prevInFrame(trace.events, event.index), lang).map((c) => [c.name, c]));
+  const names = Object.keys(event.vars).filter((n) => effectiveValue(event.vars[n], lang) !== undefined);
   return (
     <table className="vars" data-testid="variables">
       <thead>
@@ -72,16 +72,17 @@ function Variables() {
               <td className="vars__name">{name}</td>
               <td className="vars__type">{typeLabel(v.kind, lang)}</td>
               <td className="vars__value">
-                {c && c.from !== undefined && (
+                {c && c.from !== undefined && !isReferenceKind(v.kind) && (
                   <>
-                    <span className="vars__from">{formatValue(c.from, lang)}</span>
+                    <span className="vars__from">{formatVar({ ...v, value: c.from, alt: undefined, absentIn: undefined }, lang)}</span>
                     <span className="vars__arrow">→</span>
                   </>
                 )}
-                <span className="vars__to">{formatValue(v.value, lang)}</span>
+                <span className="vars__to">{formatVar(v, lang)}</span>
                 {c && c.from === undefined && <span className="chip chip--new">new</span>}
-                {isReferenceKind(v.kind) && (
-                  <span className="chip" title="Arrays live on the heap. The variable holds a reference to the same array the caller passed in, so nothing is copied.">
+                {c && c.from !== undefined && isReferenceKind(v.kind) && <span className="chip chip--new">changed</span>}
+                {isReferenceKind(v.kind) && v.value !== null && (
+                  <span className="chip" title="Objects like arrays, lists, maps and nodes live on the heap. The variable holds a reference to them, so passing it to a function doesn't copy anything.">
                     reference
                   </span>
                 )}
@@ -90,17 +91,7 @@ function Variables() {
             </tr>
           );
         })}
-        {[...changed.values()]
-          .filter((c) => c.to === undefined)
-          .map((c) => (
-            <tr key={`gone-${c.name}`} className="is-out">
-              <td className="vars__name">{c.name}</td>
-              <td />
-              <td className="vars__value">
-                <span className="vars__from">{formatValue(c.from, lang)}</span> <span className="chip">gone</span>
-              </td>
-            </tr>
-          ))}
+
       </tbody>
     </table>
   );
