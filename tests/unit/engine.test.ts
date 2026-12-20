@@ -15,6 +15,17 @@ describe("parseSource", () => {
     expect(s.code).toBe("x = 1\ny = 2");
     expect(s.lineOf.init).toBe(1);
   });
+  it("supports multi-line steps with @step+", () => {
+    const s = parseSource("int t = a; // @step swap\na = b; // @step+ swap\nb = t; // @step+ swap\nreturn; // @step done");
+    expect(s.lineOf.swap).toBe(1);
+    expect(s.rangeOf.swap).toEqual([1, 3]);
+    expect(s.stepsOn[2]).toEqual(["swap"]);
+    expect(s.startsOn[2]).toBeUndefined();
+    expect(s.startsOn[4]).toEqual(["done"]);
+  });
+  it("rejects a continuation without a start", () => {
+    expect(() => parseSource("x // @step+ nope")).toThrow(/no starting/);
+  });
   it("rejects a step marked twice", () => {
     expect(() => parseSource("a // @step x\nb // @step x")).toThrow(/more than one line/);
   });
@@ -48,6 +59,18 @@ describe("Recorder", () => {
     expect(t.events[1]!.changed).toEqual([{ name: "arr", from: [1, 2], to: [1, 2, 3] }]);
     expect(Object.isFrozen(t.events[0]!.vars)).toBe(true);
     expect(t.events[0]!.callStack[0]!.fn).toBe("f");
+  });
+  it("diffs variables within the same call frame", () => {
+    const r = new Recorder();
+    r.call("outer", {});
+    r.step("a", { vars: { n: { value: 2, kind: "int" } }, viz });
+    r.call("inner", {});
+    r.step("b", { vars: { n: { value: 1, kind: "int" } }, viz });
+    r.ret();
+    r.step("c", { vars: { n: { value: 2, kind: "int" }, x: { value: 5, kind: "int" } }, viz });
+    const t = r.finish(null);
+    expect(t.events[1]!.changed).toEqual([{ name: "n", from: undefined, to: 1 }]);
+    expect(t.events[2]!.changed).toEqual([{ name: "x", from: undefined, to: 5 }]);
   });
   it("throws past the step limit", () => {
     const r = new Recorder();

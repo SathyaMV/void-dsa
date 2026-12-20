@@ -27,14 +27,17 @@ export class TraceLimitError extends Error {
 export class Recorder {
   private readonly events: TraceEvent[] = [];
   private readonly stack: Frame[] = [];
-  private prevVars: VarMap = {};
+  /** Last variables seen in each active frame, so changes are diffed within the same call. */
+  private readonly prevVars: VarMap[] = [{}];
 
   call(fn: string, args: Record<string, Value>): void {
     this.stack.push({ fn, args: deepFreeze(structuredClone(args)) });
+    this.prevVars.push({});
   }
 
   ret(): void {
     this.stack.pop();
+    if (this.prevVars.length > 1) this.prevVars.pop();
   }
 
   step(stepId: string, input: StepInput): void {
@@ -44,14 +47,14 @@ export class Recorder {
       index: this.events.length,
       stepId,
       vars,
-      changed: diffVars(this.prevVars, vars),
+      changed: diffVars(this.prevVars[this.prevVars.length - 1] ?? {}, vars),
       callStack: [...this.stack],
       viz: structuredClone(input.viz),
       ops: structuredClone(input.ops ?? []),
       focus: [...(input.focus ?? [])],
     });
     this.events.push(event);
-    this.prevVars = vars;
+    this.prevVars[this.prevVars.length - 1] = vars;
   }
 
   finish(result: Value): Trace {
