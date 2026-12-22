@@ -200,7 +200,8 @@ jobs:
             if grep -q "FATAL EXCEPTION" logcat.txt; then grep -A 30 "FATAL EXCEPTION" logcat.txt; exit 1; fi
             adb uninstall com.voiddsa.app
             adb install -r app-debug.apk
-            node scripts/android-smoke.mjs android-smoke.json android-smoke.png
+            adb logcat -c
+            node scripts/android-smoke.mjs android-smoke.json android-smoke.png || (adb logcat -d > logcat-debug.txt; grep -iE "chromium|webview|AndroidRuntime|crash|signal|libc|FATAL" logcat-debug.txt | tail -60; exit 1)
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -209,6 +210,7 @@ jobs:
             android-launch.png
             android-smoke.png
             android-smoke.json
+            logcat-debug.txt
             ui.xml
             logcat.txt
           retention-days: 30
