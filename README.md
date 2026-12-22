@@ -98,7 +98,7 @@ The packaged desktop app has a self-test: `VoidDSA.exe --smoke-test` opens the a
 | Workflow | When | What it does |
 |---|---|---|
 | `ci.yml` | Every push to `main` and every PR | Typecheck, unit tests, language parity, web build, Playwright e2e |
-| `release.yml` | A tag `v*` (or *Run workflow* for a dry run) | Tests → **Windows**: builds the installer and zip, runs the packaged app's smoke test, silently installs, smoke-tests the installed app and uninstalls → **Android**: builds a signed APK, verifies the signature, installs and launches it on an Android 14 emulator and fails on any crash → publishes a GitHub Release with all files (tags only) |
+| `release.yml` | A tag `v*`, or *Run workflow* (a dry run, or a release with **Publish** ticked) | Tests → **Windows**: builds the installer and zip, runs the packaged app's smoke test, silently installs, smoke-tests the installed app and uninstalls → **Android**: builds a signed APK, verifies the signature, installs and launches it on an Android 14 emulator and fails on any crash → publishes a GitHub Release with all files (tags only) |
 
 To release:
 
@@ -108,7 +108,7 @@ git commit -am "release: v1.1.0"
 git tag v1.1.0 && git push && git push --tags
 ```
 
-The workflow refuses a tag that doesn't match `package.json`. Android's `versionCode` is the workflow run number, so it always increases.
+Or, without pushing a tag: bump the version, push to `main`, then *Actions → Release → Run workflow* with **Publish** ticked. The workflow creates the tag `v<version>` itself. It refuses a tag that doesn't match `package.json`, and a version that was already released. Android's `versionCode` is the workflow run number, so it always increases.
 
 ## Environment configuration
 

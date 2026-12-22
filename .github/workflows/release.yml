@@ -1,11 +1,17 @@
 name: Release
 
 # Push a tag like v1.0.0 to build, test and publish both apps.
-# "Run workflow" (workflow_dispatch) builds and tests without publishing.
+# Or use "Run workflow" on main: it builds and tests, and with "publish" ticked it
+# also creates the tag v<package.json version> and publishes the release.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a GitHub Release (creates tag v<package.json version>)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -185,16 +191,27 @@ jobs:
 
   publish:
     needs: [windows, android, android-test]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - name: Release tag
+        id: tag
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then t="${GITHUB_REF_NAME}"; else t="v$(node -p "require('./package.json').version")"; fi
+          if [ "${GITHUB_REF_TYPE}" != "tag" ] && git ls-remote --exit-code --tags origin "refs/tags/$t" >/dev/null; then
+            echo "::error::Tag $t already exists. Bump the version in package.json first."; exit 1
+          fi
+          echo "name=$t" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
           path: dist-artifacts
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: VoidDSA ${{ github.ref_name }}
+          tag_name: ${{ steps.tag.outputs.name }}
+          target_commitish: ${{ github.sha }}
+          name: VoidDSA ${{ steps.tag.outputs.name }}
           generate_release_notes: true
           body: |
             ## Install
