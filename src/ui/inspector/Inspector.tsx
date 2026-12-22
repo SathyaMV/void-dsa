@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { effectiveValue, formatValue, formatVar, isReferenceKind, typeLabel } from "../../engine/format";
+import { effectiveValue, formatRValue, formatVar, isReferenceEntry, isRefValue, typeLabel } from "../../engine/format";
 import type { LanguageId, TraceEvent } from "../../engine/types";
 import { type InspectorTab, useApp } from "../../state/store";
 import { languageChanges, prevInFrame } from "../explain/changes";
@@ -12,7 +12,10 @@ const TABS: { id: InspectorTab; label: string }[] = [
 ];
 
 export function Inspector({ embedded = false }: { embedded?: boolean }) {
-  const tab = useApp((s) => s.inspectorTab);
+  const storedTab = useApp((s) => s.inspectorTab);
+  const runInfo = useApp((s) => s.runInfo);
+  const tabs = runInfo ? [...TABS, { id: "output" as InspectorTab, label: "Output" }] : TABS;
+  const tab = storedTab === "output" && !runInfo ? "variables" : storedTab;
   const open = useApp((s) => s.inspectorOpen);
   const setUi = useApp((s) => s.setUi);
   const isOpen = embedded || open;
@@ -20,7 +23,7 @@ export function Inspector({ embedded = false }: { embedded?: boolean }) {
   return (
     <section className={`inspector ${isOpen ? "is-open" : ""}`} aria-label="Execution state">
       <div className="inspector__tabs" role="tablist">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button
             key={t.id}
             role="tab"
@@ -42,6 +45,7 @@ export function Inspector({ embedded = false }: { embedded?: boolean }) {
           {tab === "variables" && <Variables />}
           {tab === "stack" && <CallStack />}
           {tab === "history" && <History />}
+          {tab === "output" && <Output />}
         </div>
       )}
     </section>
@@ -70,9 +74,9 @@ function Variables() {
           return (
             <tr key={`${name}-${event.index}`} className={`${c ? "is-changed" : ""} ${outOfScope ? "is-out" : ""}`}>
               <td className="vars__name">{name}</td>
-              <td className="vars__type">{typeLabel(v.kind, lang)}</td>
+              <td className="vars__type">{typeLabel(v.kind, lang, v)}</td>
               <td className="vars__value">
-                {c && c.from !== undefined && !isReferenceKind(v.kind) && (
+                {c && c.from !== undefined && !isReferenceEntry(v) && !(v.kind === "dynamic" && isRefValue(c.from)) && (
                   <>
                     <span className="vars__from">{formatVar({ ...v, value: c.from, alt: undefined, absentIn: undefined }, lang)}</span>
                     <span className="vars__arrow">→</span>
@@ -80,8 +84,8 @@ function Variables() {
                 )}
                 <span className="vars__to">{formatVar(v, lang)}</span>
                 {c && c.from === undefined && <span className="chip chip--new">new</span>}
-                {c && c.from !== undefined && isReferenceKind(v.kind) && <span className="chip chip--new">changed</span>}
-                {isReferenceKind(v.kind) && v.value !== null && (
+                {c && c.from !== undefined && isReferenceEntry(v) && <span className="chip chip--new">changed</span>}
+                {isReferenceEntry(v) && v.value !== null && (
                   <span className="chip" title="Objects like arrays, lists, maps and nodes live on the heap. The variable holds a reference to them, so passing it to a function doesn't copy anything.">
                     reference
                   </span>
@@ -121,7 +125,7 @@ function CallStack() {
           {Object.entries(f.args).map(([k, v], j) => (
             <span key={k}>
               {j > 0 && ", "}
-              <span className="frame__arg">{k}</span>=<span className="frame__val">{formatValue(v, lang)}</span>
+              <span className="frame__arg">{k}</span>=<span className="frame__val">{shorten(formatRValue(v, lang))}</span>
             </span>
           ))}
           )
@@ -151,8 +155,8 @@ function History() {
             {e.changed.length > 0 && (
               <span className="history__changes">
                 {e.changed
-                  .filter((c) => typeof c.to !== "object" || c.to === null)
-                  .map((c) => `${c.name}=${String(c.to)}`)
+                  .filter((c) => c.to === null || typeof c.to !== "object" || !isRefValue(c.to))
+                  .map((c) => `${c.name}=${shorten(formatRValue(c.to ?? null, "javascript"), 16)}`)
                   .join(" ")}
               </span>
             )}
@@ -160,5 +164,23 @@ function History() {
         </li>
       ))}
     </ol>
+  );
+}
+
+const shorten = (s: string, n = 40) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+/** What the learner's code printed, up to the current step. */
+function Output() {
+  const runInfo = useApp((s) => s.runInfo);
+  const { cursor, trace } = useCurrent();
+  if (!runInfo) return null;
+  const upto = trace && runInfo.outAt.length ? (runInfo.outAt[Math.min(cursor, runInfo.outAt.length - 1)] ?? runInfo.stdout.length) : runInfo.stdout.length;
+  const atEnd = !trace || cursor >= trace.events.length - 1;
+  const text = runInfo.stdout.slice(0, atEnd ? runInfo.stdout.length : upto);
+  return (
+    <div className="output" data-testid="output">
+      {text ? <pre>{text}</pre> : <p className="empty">Nothing printed {atEnd ? "" : "yet"}. Use {"print(...)"}, {"console.log(...)"} or {"System.out.println(...)"} to see values here.</p>}
+      <p className="muted small">Ran in {Math.max(1, Math.round(runInfo.ms))} ms{trace ? ` · ${trace.events.length.toLocaleString("en-US")} steps` : ""}.</p>
+    </div>
   );
 }

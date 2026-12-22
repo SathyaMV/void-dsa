@@ -18,3 +18,5 @@ android/app/build/
 android/.gradle/
 android/local.properties
 src/algorithms/**/code/*.class
+.scratch/
+public/pyodide/

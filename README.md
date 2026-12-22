@@ -6,6 +6,8 @@ Pick a topic, read the short lesson, then press **Visualize it step by step**. C
 
 ![Binary Search at step 8: code, visualization, explanation and variables in sync](docs/screenshots/desktop-dark.png)
 
+![Editing the Java code and running it: the visualizer follows the learner's own version](docs/screenshots/editing-java.png)
+
 ## What's inside
 
 **34 topics in 4 categories, 22 problems, 49 step-by-step approaches**, each in JavaScript, Java and Python.
@@ -21,6 +23,7 @@ Problems with several approaches let you compare them side by side: Two Sum (bru
 
 ## Features
 
+- **Edit and run your own code.** Press **✎ Edit** above any approach, change it (or write a different approach), and **▶ Run**. Your code really runs, line by line: JavaScript natively, Python on real CPython 3.14 (bundled, works offline), Java on VoidDSA's built-in Java compiler. The editor, explanations, variables, call stack and visualization all follow your version. **Save** keeps it as the code for that approach and language (it's marked ✎ and survives restarts); **↺ Original** brings the original back; **Save as a new approach** adds it to the Approach menu under "Your approaches". Errors are shown like the real tools report them, on the right line, with a tip: compile errors (`cannot find symbol`, `incompatible types: possible lossy conversion from double to int`, `missing return statement`…), runtime exceptions (`ArrayIndexOutOfBoundsException: Index 10 out of bounds for length 10`, `IndexError`, `TypeError: Cannot read properties of null`…), infinite loops and runaway recursion. **Run tests** checks your code against the reference answers on 12 inputs and lets you visualize the first one that fails.
 - **Lessons.** Every topic has concept, real-world analogy, a real moment from the visualizer, how it works, the source code, a line-by-line walkthrough, time and space complexity, approaches, common mistakes and practice problems. Foundations topics include an interactive growth chart (1, log n, n, n log n, n², 2ⁿ).
 - **Line-by-line execution.** Hover any line to see what it does and when it runs next; click it to run to that line ("this line never runs for this input" if it doesn't). Explanations are generated from each step's real values, never canned text.
 - **Three languages, one execution.** Switching language keeps the same problem, approach and step and highlights the equivalent line. Real language differences are shown, not hidden: integer division, `len(arr)` vs `arr.length`, block scope (a loop's `mid` or `j` disappears in JS and Java but stays alive in Python), Java's three-line swap vs destructuring.
@@ -50,6 +53,18 @@ Problems with several approaches let you compare them side by side: Two Sum (bru
   <img src="docs/screenshots/landscape.png" width="49%" alt="Android landscape split">
 </p>
 
+## Your own code: what runs and how
+
+| Language | Runs on | Notes |
+|---|---|---|
+| JavaScript | The app's own JavaScript engine, in a background worker | Your code is instrumented line by line; nothing is sent anywhere. |
+| Python | CPython 3.14 compiled to WebAssembly (Pyodide), bundled with the app | The first run loads Python (a few seconds); later runs are instant. Works offline. |
+| Java | VoidDSA's Java compiler, in a background worker | Checks your code like `javac` (types, imports, missing returns, static context…) and runs it with Java's semantics: `int` overflow, integer division, `char` arithmetic, `HashMap` iteration order, `PriorityQueue` layout and Java's exceptions and messages. It covers classes (including static nested classes), static and instance methods, constructors, arrays, `String`, `StringBuilder`, `Math`, `Arrays`, `Collections` and the `java.util` collections, lambdas and comparators, `switch`, labeled loops and `try`/`catch`. Not yet: inheritance (`extends`), interfaces, enums, records, streams and `Scanner` input. `long` values beyond ±2⁵³ lose precision. |
+
+The visualizer calls your function with the problem's input, so keep the function's name and parameters (for Java, the class name too, with a `static` method). Anything you print appears in the **Output** tab. Runs stop after 5,000 steps or 6 seconds, so an infinite loop can't freeze the app.
+
+Visualizations for your code are built from your variables: arrays and lists (with index variables as pointers and `left`/`right`, `lo`/`hi` drawn as the active range), linked lists (objects with `next`), binary trees (`left`/`right`), tries (`children` + an end flag), graphs (adjacency lists named `graph`/`adj`, coloured by `visited`), stacks, queues, maps and sets.
+
 ## Install
 
 Download from the [latest release](https://github.com/SathyaMV/void-dsa/releases/latest).
@@ -74,7 +89,7 @@ Requirements: Node 22+. For `npm run parity`: Python 3.10+ and JDK 17+. For Andr
 ```bash
 npm install
 npm run dev          # http://localhost:5173
-npm test             # unit tests (Vitest)
+npm test             # unit tests (Vitest), incl. every original source through the code-editing runtimes and Java-vs-JVM differential tests
 npm run parity       # runs the real JS / Python / Java files against the trace engine
 npx vite build && npm run e2e   # Playwright: desktop, every lesson, Android phone viewport
 npm run typecheck
@@ -98,7 +113,7 @@ The packaged desktop app has a self-test: `VoidDSA.exe --smoke-test` opens the a
 | Workflow | When | What it does |
 |---|---|---|
 | `ci.yml` | Every push to `main` and every PR | Typecheck, unit tests, language parity, web build, Playwright e2e |
-| `release.yml` | A tag `v*`, or *Run workflow* (a dry run, or a release with **Publish** ticked) | Tests → **Windows**: builds the installer and zip, runs the packaged app's smoke test, silently installs, smoke-tests the installed app and uninstalls → **Android**: builds a signed APK, verifies the signature, installs and launches it on an Android 14 emulator and fails on any crash → publishes a GitHub Release with all files (tags only) |
+| `release.yml` | A tag `v*`, or *Run workflow* (a dry run, or a release with **Publish** ticked) | Tests → **Windows**: builds the installer and zip; the packaged app's self-test opens a lesson, runs a visualization, then edits and runs Java and Python; then it installs silently, self-tests the installed app and uninstalls → **Android**: builds a signed APK, verifies the signature, installs and launches it on an Android 14 emulator, then drives a debug build's WebView to run a lesson and edited Java and Python → reads both apps' screenshots with OCR → publishes a GitHub Release with all files |
 
 To release:
 
@@ -112,7 +127,7 @@ Or, without pushing a tag: bump the version, push to `main`, then *Actions → R
 
 ## Environment configuration
 
-The app has no runtime secrets and makes no network calls. Only Android release signing needs configuration.
+The app has no runtime secrets and makes no network calls (Python's runtime ships inside the app). Only Android release signing needs configuration.
 
 | Variable / secret | Used by | Meaning |
 |---|---|---|
@@ -132,6 +147,7 @@ Keystores, `signing/`, `.env*`, APKs and build output are gitignored. Keep a bac
 | `src/algorithms/<approach>/` | `code/` (real JS, Java and Python with `@step` markers), `trace.ts` (instrumented logic and explanations), `index.ts` (metadata, complexity). |
 | `src/algorithms/problems/` | Problems, input schemas and which approaches solve them. `catalog.ts` lists them all. |
 | `src/content/topics.ts` | Categories, topics and lessons. |
+| `src/runtime/` | Runs the learner's own code: JavaScript instrumenter, Java compiler and runtime library (`java/`), Python on Pyodide (`python/`), Web Workers, per-approach call harness, auto-visualization and trace conversion. |
 | `src/viz/` | Visualizer registry plus one renderer per data structure. |
 | `src/ui/` | Editor, controls, inspector, explanations, input, lessons, charts, layouts. |
 | `src/state/store.ts` | App state (Zustand) with persisted preferences and progress. |
@@ -139,6 +155,8 @@ Keystores, `signing/`, `.env*`, APKs and build output are gitignored. Keep a bac
 | `android/` | Android app (Capacitor). |
 | `scripts/parity/` | Runs the real JS, Python and Java sources against the trace engine. |
 | `tests/unit`, `tests/e2e` | Vitest and Playwright tests. |
+| `tests/java-diff/` | Java programs with the output a real JVM printed; the Java runner must match it exactly. |
+| `scripts/android-smoke.mjs` | Drives the Android WebView on an emulator or device (used by the release workflow). |
 | `docs/` | [Architecture](docs/ARCHITECTURE.md), [decision records](docs/decisions), screenshots. |
 
 ## License

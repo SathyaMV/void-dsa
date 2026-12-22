@@ -29,6 +29,8 @@ export function formatVar(entry: VarEntry, lang: LanguageId): string {
   if (v === undefined) return "—";
   if (v === null) return formatValue(v, lang);
   switch (kind) {
+    case "dynamic":
+      return formatRValue(v, lang);
     case "int[]":
       return lang === "java" && Array.isArray(v) ? `{${v.map((x) => formatValue(x, lang)).join(", ")}}` : formatValue(v, lang);
     case "int[][]":
@@ -91,6 +93,7 @@ const TYPE_LABELS: Record<TypeKind, Record<LanguageId, string>> = {
   entry: { javascript: "Entry", java: "Entry", python: "Entry" },
   buckets: { javascript: "Entry[][]", java: "List<List<Entry>>", python: "list[list[Entry]]" },
   "set<int>": { javascript: "Set<number>", java: "HashSet<Integer>", python: "set[int]" },
+  dynamic: { javascript: "value", java: "Object", python: "object" },
   "stack<int>": { javascript: "number[]", java: "Deque<Integer>", python: "list[int]" },
   "stack<char>": { javascript: "string[]", java: "Deque<Character>", python: "list[str]" },
   "queue<int>": { javascript: "number[]", java: "Queue<Integer>", python: "deque[int]" },
@@ -99,8 +102,78 @@ const TYPE_LABELS: Record<TypeKind, Record<LanguageId, string>> = {
   trie: { javascript: "TrieNode", java: "TrieNode", python: "TrieNode" },
 };
 
-export const typeLabel = (kind: TypeKind, lang: LanguageId): string => TYPE_LABELS[kind][lang];
+export const typeLabel = (kind: TypeKind, lang: LanguageId, entry?: { typeLabel?: string }): string => entry?.typeLabel ?? TYPE_LABELS[kind][lang];
 
 /** Kinds that live on the heap and are passed by reference in all three languages. */
-export const isReferenceKind = (kind: TypeKind): boolean =>
-  !["int", "bool", "string", "char", "int|null"].includes(kind);
+export const isReferenceKind = (kind: TypeKind): boolean => !["int", "bool", "string", "char", "int|null", "dynamic"].includes(kind);
+
+/** For a variable entry: does its current value live on the heap (list, map, object...)? */
+export const isReferenceEntry = (e: { kind: TypeKind; value: Value }): boolean => (e.kind === "dynamic" ? isRefValue(e.value) : isReferenceKind(e.kind));
+
+type Tagged = { $t: string; [k: string]: unknown };
+const tagged = (v: Value): Tagged | null => (v !== null && typeof v === "object" && !Array.isArray(v) && typeof (v as Tagged).$t === "string" ? (v as Tagged) : null);
+
+/** Heap values (lists, maps, sets, objects) from running user code. */
+export const isRefValue = (v: Value): boolean => {
+  const t = tagged(v);
+  return !!t && ["list", "map", "set", "obj", "ref"].includes(t.$t);
+};
+
+/** Display a value captured from the learner's running code, the way their language prints it. */
+export function formatRValue(v: Value, lang: LanguageId, depth = 0): string {
+  if (v === null || v === undefined) return lang === "python" ? "None" : "null";
+  if (typeof v === "boolean") return lang === "python" ? (v ? "True" : "False") : String(v);
+  if (typeof v === "number") return String(v);
+  if (typeof v === "string") return lang === "python" ? `'${v}'` : JSON.stringify(v);
+  const t = tagged(v);
+  if (!t) return formatValue(v, lang);
+  const inner = (x: unknown) => (depth > 2 ? "…" : formatRValue(x as Value, lang, depth + 1));
+  const many = <T,>(xs: readonly T[], f: (x: T) => string) => {
+    const shown = xs.slice(0, 12).map(f);
+    return xs.length > 12 ? [...shown, `… ${xs.length - 12} more`] : shown;
+  };
+  switch (t.$t) {
+    case "char":
+      return `'${t.v as string}'`;
+    case "float": {
+      const n = t.v as number;
+      return Number.isInteger(n) ? `${n}.0` : String(+n.toPrecision(12));
+    }
+    case "list": {
+      const items = many(t.items as Value[], inner);
+      const cls = t.cls as string;
+      if (lang === "java" && cls.endsWith("[]")) return `{${items.join(", ")}}`;
+      if (lang === "python" && cls === "tuple") return `(${items.join(", ")}${items.length === 1 ? "," : ""})`;
+      if (lang === "python" && cls === "deque") return `deque([${items.join(", ")}])`;
+      return `[${items.join(", ")}]`;
+    }
+    case "set": {
+      const items = many(t.items as Value[], inner);
+      if (lang === "python") return items.length ? `{${items.join(", ")}}` : "set()";
+      if (lang === "javascript") return `Set(${(t.items as unknown[]).length}) {${items.join(", ")}}`;
+      return `[${items.join(", ")}]`;
+    }
+    case "map": {
+      const entries = many(t.entries as [Value, Value][], ([k, x]) => (lang === "java" ? `${depth ? inner(k) : stripQuotes(inner(k))}=${inner(x)}` : lang === "javascript" ? `${inner(k)} => ${inner(x)}` : `${inner(k)}: ${inner(x)}`));
+      if (lang === "javascript" && t.cls === "Map") return `Map(${(t.entries as unknown[]).length}) {${entries.join(", ")}}`;
+      return `{${entries.join(lang === "java" ? ", " : ", ")}}`;
+    }
+    case "obj": {
+      const f = t.fields as Record<string, Value>;
+      const label = ["val", "value", "data", "key"].find((k) => k in f && (f[k] === null || typeof f[k] !== "object" || tagged(f[k])?.$t === "char" || tagged(f[k])?.$t === "float"));
+      if (label) return `${t.cls}(${inner(f[label])})`;
+      if (depth > 1) return `${t.cls}{…}`;
+      const parts = Object.entries(f).slice(0, 4).map(([k, x]) => `${k}: ${inner(x)}`);
+      return `${t.cls} {${parts.join(", ")}${Object.keys(f).length > 4 ? ", …" : ""}}`;
+    }
+    case "ref":
+      return `${t.cls}#${t.id}`;
+    case "fn":
+      return lang === "python" ? `<function ${t.name}>` : `${t.name}()`;
+    case "other":
+      return String(t.text);
+  }
+  return formatValue(v, lang);
+}
+
+const stripQuotes = (s: string) => (/^["'].*["']$/.test(s) && s.length >= 2 ? s.slice(1, -1) : s);

@@ -34,3 +34,21 @@ test("phone landscape: split view shows code and visualization together", async 
   await page.getByRole("button", { name: "Split screen" }).tap();
   await expect(page.getByRole("tab", { name: "Visual", exact: true })).toBeVisible();
 });
+
+test("phone: edit and run code, then see it in the Visual tab", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await page.getByTestId("view-visualize").click();
+  await page.getByTestId("edit-code").click();
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Delete");
+  await page.keyboard.insertText("function binarySearch(arr, target) {\n  return arr.indexOf(target);\n}");
+  await page.getByTestId("run-code").click();
+  await expect(page.getByRole("tab", { name: "Visual", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect.poll(async () => Number(((await page.getByTestId("step-count").textContent()) ?? "").split("/")[1])).toBeGreaterThan(0);
+  await page.getByRole("tab", { name: "Code", exact: true }).click();
+  await page.getByTestId("save-code").click();
+  await expect(page.getByTestId("code-origin")).toHaveText("Your edited code");
+});

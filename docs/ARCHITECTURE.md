@@ -119,3 +119,25 @@ The generic unit and e2e suites pick it up automatically: every step needs a def
 - **Windows (Electron).** Serves `dist/` from a privileged `app://` scheme (same approach as VoidDraw), so storage and fonts behave like a normal site. Sandboxed renderer, context isolation, no node integration, a single-instance lock, external links go to the default browser. Packaged by electron-builder as an NSIS installer and a portable zip. `--smoke-test` runs a hidden end-to-end check with a throwaway profile; the release workflow runs it on the unpacked build and on the installed app.
 - **Android (Capacitor 7).** The same `dist/` runs in the WebView. The hardware back button closes the topic drawer, then goes back to the Code tab, then from Visualize to Learn, then minimizes the app. Release signing is read from environment variables (see the README); `versionCode` comes from CI. The release workflow installs and launches the APK on an emulator before publishing.
 - **Layouts** are chosen by viewport: desktop (≥900px) is a resizable two-panel IDE; phone portrait uses Code / Visual / State tabs plus an explanation dock and touch controls; phone landscape (height ≤560px) uses a split screen that can be toggled.
+
+
+## Running the learner's own code (v1.1)
+
+Built-in approaches are traced by hand-written TypeScript. Edited code can't be, so it really runs, in a Web Worker so a runaway loop can't freeze the UI (`src/runtime/client.ts` terminates a worker that doesn't answer within 6 s):
+
+| Language | How it runs | Where |
+|---|---|---|
+| JavaScript | Parsed with acorn and instrumented by inserting calls at statement boundaries (line numbers stay intact): `$$s(line, vars)` before each statement, `$$c(cond)` around conditions, `$$enter/$$leave` per function, `$$r(line, value)` for returns. | `runtime/js/instrument.ts` |
+| Java | VoidDSA's own compiler: lexer, recursive-descent parser, and a single pass that type-checks (javac-style errors) and generates traced JavaScript with Java semantics. A runtime library implements `java.util` with Java's observable behaviour (HashMap bucket order, PriorityQueue sift order, ArrayDeque push-to-front, exceptions and messages). | `runtime/java/` |
+| Python | CPython 3.14 on Pyodide, bundled (copied to `public/pyodide` at build time). A driver compiles the code as `<user>` and records `sys.settrace` line and return events. | `runtime/python/run.ts`, `runtime/pyWorker.ts` |
+
+All three produce the same `RawStep` stream: line, kind, every frame's variables as tagged JSON (`RValue`, with stable object ids so a node is the same node at every step), condition results, return values and output length. `toTrace` turns that into the usual `TraceEvent[]`, so every panel works unchanged:
+
+- **"After" semantics.** Tracers fire *before* a line runs; built-in traces show the state *after* it. Each line event therefore shows the next step's state within the same call. A line that calls a function shows the state before the call, and when the call returns, a *finish* event shows the line again with the result in place. `for` updates (`i++`) get their own step.
+- **Only the learner's call is traced.** Building the input (e.g. linked-list nodes through the learner's own `ListNode`) happens before tracing switches on.
+- **Auto-visualization** (`autoviz.ts`) infers structures from shapes, names and usage: index variables become pointers on the arrays they index, `left`/`right`-style pairs become the active range, objects with `next`/`left`+`right`/`children` become lists, trees and tries, adjacency lists named `graph`/`adj` become graphs, and stack/queue-named collections become stacks and queues.
+- **Explanations** (`userApproach.ts`) are generated per line from what it did: the condition and its result, the expression assigned, list changes ("`arr[3]` becomes 9 (was 4)"), calls and returns.
+
+Each approach has a harness entry (`runtime/entries.ts`) that says which function to call, how to build its arguments from the problem input, and how to normalise the result. The test suite runs every original source in all three languages through these runtimes (`runtime-originals.test.ts`, `runtime-python.test.ts`), and `tests/java-diff` compares the Java runner's output with a real JVM's.
+
+Saved code lives in the persisted store (`userCode` per problem/approach/language, `customApproaches` per problem). `activeCode()` decides what runs: the unsaved draft after **Run**, a custom approach, saved code, or the built-in trace.

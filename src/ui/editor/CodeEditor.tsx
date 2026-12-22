@@ -1,9 +1,11 @@
+import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { java } from "@codemirror/lang-java";
 import { javascript } from "@codemirror/lang-javascript";
 import { python } from "@codemirror/lang-python";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { bracketMatching, HighlightStyle, indentOnInput, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, GutterMarker, gutter, lineNumbers } from "@codemirror/view";
+import { Decoration, type DecorationSet, EditorView, GutterMarker, gutter, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { useEffect, useRef } from "react";
 import type { LanguageId } from "../../engine/types";
@@ -13,12 +15,15 @@ interface Marks {
   current: readonly [number, number] | null;
   hover: number | null;
   executable: ReadonlySet<number>;
+  /** Line with a compile or runtime error. */
+  error: number | null;
 }
 
 const setMarks = StateEffect.define<Marks>();
+const NO_LINES: ReadonlySet<number> = new Set();
 
 const marksField = StateField.define<Marks>({
-  create: () => ({ current: null, hover: null, executable: new Set() }),
+  create: () => ({ current: null, hover: null, executable: new Set(), error: null }),
   update: (value, tr) => {
     for (const e of tr.effects) if (e.is(setMarks)) return e.value;
     return value;
@@ -26,10 +31,11 @@ const marksField = StateField.define<Marks>({
 });
 
 const lineDecorations = EditorView.decorations.compute([marksField], (state): DecorationSet => {
-  const { current, hover, executable } = state.field(marksField);
+  const { current, hover, executable, error } = state.field(marksField);
   const b = new RangeSetBuilder<Decoration>();
   for (let n = 1; n <= state.doc.lines; n++) {
     const classes: string[] = [];
+    if (n === error) classes.push("cm-error-line");
     if (executable.has(n)) classes.push("cm-executable");
     if (n === hover) classes.push("cm-hover-line");
     if (current && n >= current[0] && n <= current[1]) classes.push(n === current[0] ? "cm-exec-line" : "cm-exec-line cm-exec-cont");
@@ -49,11 +55,24 @@ class ArrowMarker extends GutterMarker {
 }
 const arrow = new ArrowMarker();
 
+class ErrorMarker extends GutterMarker {
+  override toDOM() {
+    const el = document.createElement("span");
+    el.className = "cm-error-mark";
+    el.textContent = "●";
+    el.setAttribute("aria-label", "error on this line");
+    return el;
+  }
+}
+const errorMark = new ErrorMarker();
+
 const execGutter = gutter({
   class: "cm-exec-gutter",
   lineMarker: (view, line) => {
-    const { current } = view.state.field(marksField);
-    return current !== null && view.state.doc.lineAt(line.from).number === current[0] ? arrow : null;
+    const { current, error } = view.state.field(marksField);
+    const n = view.state.doc.lineAt(line.from).number;
+    if (n === error) return errorMark;
+    return current !== null && n === current[0] ? arrow : null;
   },
   lineMarkerChange: (u) => u.transactions.some((tr) => tr.effects.some((e) => e.is(setMarks))),
   initialSpacer: () => arrow,
@@ -82,12 +101,43 @@ export interface CodeEditorProps {
   executableLines: ReadonlySet<number>;
   onHoverLine: (line: number | null, rect: DOMRect | null) => void;
   onClickLine: (line: number) => void;
+  /** Edit mode: the learner can type; hover/click-to-run are off. */
+  editable?: boolean;
+  onChange?: (code: string) => void;
+  errorLine?: number | null;
+  /** Ctrl/Cmd+Enter while editing. */
+  onRun?: () => void;
+  /** Ctrl/Cmd+S while editing. */
+  onSave?: () => void;
+  /** Show the executing line even while editing (right after running the draft). */
+  showExecution?: boolean;
 }
+
+const editableExtensions = (cb: { current: CodeEditorProps }, lang: LanguageId) => [
+  history(),
+  closeBrackets(),
+  bracketMatching(),
+  indentOnInput(),
+  highlightActiveLine(),
+  indentUnit.of(lang === "javascript" ? "  " : "    "),
+  keymap.of([
+    { key: "Mod-Enter", run: () => (cb.current.onRun?.(), true) },
+    { key: "Mod-s", run: () => (cb.current.onSave?.(), true), preventDefault: true },
+    ...closeBracketsKeymap,
+    ...defaultKeymap,
+    ...historyKeymap,
+    indentWithTab,
+  ]),
+  EditorView.updateListener.of((u) => {
+    if (u.docChanged) cb.current.onChange?.(u.state.doc.toString());
+  }),
+];
 
 export function CodeEditor(props: CodeEditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const langCompartment = useRef(new Compartment());
+  const editCompartment = useRef(new Compartment());
   // Latest callbacks without recreating the editor.
   const cb = useRef(props);
   cb.current = props;
@@ -109,11 +159,11 @@ export function CodeEditor(props: CodeEditorProps) {
           lineDecorations,
           syntaxHighlighting(highlight),
           langCompartment.current.of(langExtension(props.lang)),
-          EditorState.readOnly.of(true),
-          EditorView.editable.of(false),
-          EditorView.contentAttributes.of({ "aria-label": "Algorithm source code", tabindex: "0" }),
+          editCompartment.current.of(props.editable ? editableExtensions(cb, props.lang) : [EditorState.readOnly.of(true), EditorView.editable.of(false)]),
+          EditorView.contentAttributes.of({ "aria-label": "Algorithm source code", tabindex: "0", spellcheck: "false", autocapitalize: "off", autocorrect: "off" }),
           EditorView.domEventHandlers({
             mousemove: (e, v) => {
+              if (cb.current.editable) return;
               const line = lineFromEvent(v, e);
               if (!cb.current.executableLines.has(line)) return cb.current.onHoverLine(null, null);
               const dom = v.domAtPos(v.state.doc.line(line).from).node;
@@ -122,6 +172,7 @@ export function CodeEditor(props: CodeEditorProps) {
             },
             mouseleave: () => cb.current.onHoverLine(null, null),
             click: (e, v) => {
+              if (cb.current.editable) return;
               const line = lineFromEvent(v, e);
               if (cb.current.executableLines.has(line)) cb.current.onClickLine(line);
             },
@@ -144,14 +195,32 @@ export function CodeEditor(props: CodeEditorProps) {
     if (v.state.doc.toString() !== props.code) {
       v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: props.code } });
     }
-    v.dispatch({ effects: langCompartment.current.reconfigure(langExtension(props.lang)) });
-  }, [props.code, props.lang]);
+  }, [props.code]);
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: langCompartment.current.reconfigure(langExtension(props.lang)) });
+  }, [props.lang]);
 
   useEffect(() => {
     const v = view.current;
     if (!v) return;
-    v.dispatch({ effects: setMarks.of({ current: props.currentRange, hover: props.hoverLine, executable: props.executableLines }) });
-  }, [props.currentRange, props.hoverLine, props.executableLines, props.code]);
+    v.dispatch({ effects: editCompartment.current.reconfigure(props.editable ? editableExtensions(cb, props.lang) : [EditorState.readOnly.of(true), EditorView.editable.of(false)]) });
+    if (props.editable) v.focus();
+  }, [props.editable, props.lang]);
+
+  useEffect(() => {
+    const v = view.current;
+    if (!v) return;
+    v.dispatch({ effects: setMarks.of({ current: props.editable && !props.showExecution ? null : props.currentRange, hover: props.editable ? null : props.hoverLine, executable: props.editable ? NO_LINES : props.executableLines, error: props.errorLine ?? null }) });
+  }, [props.currentRange, props.hoverLine, props.executableLines, props.code, props.editable, props.errorLine, props.showExecution]);
+
+  // Jump to the error line.
+  useEffect(() => {
+    const v = view.current;
+    const n = props.errorLine;
+    if (!v || !n || n > v.state.doc.lines) return;
+    v.dispatch({ effects: [EditorView.scrollIntoView(v.state.doc.line(n).from, { y: "center" })] });
+  }, [props.errorLine]);
 
   // Keep the executing line visible (only when it moves, not on hover).
   useEffect(() => {
@@ -162,5 +231,5 @@ export function CodeEditor(props: CodeEditorProps) {
     v.dispatch({ effects });
   }, [props.currentRange?.[0], props.code]);
 
-  return <div className="code-editor" ref={host} data-testid="code-editor" />;
+  return <div className={`code-editor ${props.editable ? "is-editing" : ""}`} ref={host} data-testid="code-editor" />;
 }

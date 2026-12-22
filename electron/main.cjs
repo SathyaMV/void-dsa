@@ -26,7 +26,7 @@ async function smokeTest(win) {
     }
     return false;
   };
-  const report = { lesson: false, visualize: false, steps: 0, finished: false, explanation: "", errors: [] };
+  const report = { lesson: false, visualize: false, steps: 0, finished: false, explanation: "", editedJava: false, python: false, errors: [] };
   try {
     report.lesson = await waitFor("!!document.querySelector('[data-testid=lesson] h1')");
     await js("document.querySelector('[data-testid=view-visualize]').click()");
@@ -35,10 +35,29 @@ async function smokeTest(win) {
     report.finished = await waitFor("(document.querySelector('.viz__op')?.textContent || '').includes('return')");
     report.steps = Number(((await js("document.querySelector('[data-testid=step-count]')?.textContent || ''")).split("/")[1] || "0").trim());
     report.explanation = await js("document.querySelector('.explain__title')?.textContent || ''");
+
+    // Code editing: compile and run Java in the worker, then run Python on the bundled Pyodide.
+    const selectLang = (l) =>
+      js(`(() => { const s = document.querySelector('[data-testid=lang-select]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '${l}'); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    const ranOk = "!document.querySelector('[data-testid=run-status]') && !document.querySelector('[data-testid=run-error]') && Number((document.querySelector('[data-testid=step-count]')?.textContent || '').split('/')[1]) > 0";
+    const runOriginal = async (lang, ms) => {
+      await selectLang(lang);
+      await waitFor("!!document.querySelector('[data-testid=edit-code]')");
+      await js("document.querySelector('[data-testid=edit-code]').click()");
+      await waitFor("!!document.querySelector('[data-testid=run-code]')");
+      await js("document.querySelector('[data-testid=run-code]').click()");
+      await new Promise((r) => setTimeout(r, 300));
+      const ok = await waitFor(ranOk, ms);
+      if (!ok) report.errors.push(`${lang}: ${await js("document.querySelector('[data-testid=run-error]')?.textContent || document.querySelector('[data-testid=run-status]')?.textContent || 'no steps'")}`);
+      await js("document.querySelector('[data-testid=cancel-edit]')?.click()");
+      return ok;
+    };
+    report.editedJava = await runOriginal("java", 20000);
+    report.python = await runOriginal("python", 90000);
   } catch (err) {
     report.errors.push(String(err));
   }
-  const ok = report.lesson && report.visualize && report.finished && report.steps > 0 && report.errors.length === 0;
+  const ok = report.lesson && report.visualize && report.finished && report.steps > 0 && report.editedJava && report.python && report.errors.length === 0;
   const json = JSON.stringify({ ok, ...report });
   process.stdout.write(json + "\n");
   const fs = require("fs");
@@ -76,7 +95,7 @@ function createWindow() {
     setTimeout(() => {
       process.stdout.write('{"ok":false,"errors":["timeout"]}\n');
       app.exit(1);
-    }, 60000);
+    }, 150000);
   }
   // External links open in the default browser; the app never navigates away.
   win.webContents.setWindowOpenHandler(({ url }) => {

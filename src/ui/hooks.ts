@@ -2,7 +2,7 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { stepDelay } from "../engine/player";
 import type { TraceEvent } from "../engine/types";
 import type { AnyApproach } from "../algorithms/types";
-import { currentApproach, currentInput, currentProblem, useApp } from "../state/store";
+import { activeCode, currentApproach, currentInput, currentProblem, displayedCode, useApp } from "../state/store";
 
 /** Everything panels need about the current selection and step. */
 export function useCurrent() {
@@ -12,17 +12,25 @@ export function useCurrent() {
   const lang = useApp((s) => s.lang);
   const trace = useApp((s) => s.trace);
   const cursor = useApp((s) => s.cursor);
+  const userCode = useApp((s) => s.userCode);
+  const customApproaches = useApp((s) => s.customApproaches);
+  const editing = useApp((s) => s.editing);
+  const draft = useApp((s) => s.draft);
+  const draftRun = useApp((s) => s.draftRun);
 
   return useMemo(() => {
-    const sel = { problemId, approachId, inputs };
+    const sel = { problemId, approachId, inputs, lang, userCode, customApproaches, editing, draft, draftRun };
     const problem = currentProblem(sel);
     const approach = currentApproach(sel);
     const source = approach.sources[lang];
     const event: TraceEvent | null = trace?.events[cursor] ?? null;
     const line = event ? (source.lineOf[event.stepId] ?? null) : null;
     const range = event ? (source.rangeOf[event.stepId] ?? null) : null;
-    return { problem, approach, source, event, line, range, lang, trace, cursor, input: currentInput(sel) };
-  }, [problemId, approachId, inputs, lang, trace, cursor]);
+    const active = activeCode(sel);
+    const shownCode = displayedCode(sel);
+    const savedCode = displayedCode({ ...sel, editing: false });
+    return { problem, approach, source, event, line, range, lang, trace, cursor, input: currentInput(sel), active, shownCode, dirty: editing && draft !== null && draft !== savedCode, isUser: active.kind === "user" };
+  }, [problemId, approachId, inputs, lang, trace, cursor, userCode, customApproaches, editing, draft, draftRun]);
 }
 
 /** Drives auto-play: one step per tick at the selected speed. */

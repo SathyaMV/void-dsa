@@ -1,4 +1,4 @@
-import { formatVar } from "../../engine/format";
+import { formatVar, isRefValue } from "../../engine/format";
 import { useApp } from "../../state/store";
 import { describeFocus, joinList, useCurrent } from "../hooks";
 import { IconChevron } from "../icons";
@@ -49,7 +49,7 @@ export function ExplanationPanel({ collapsible = false }: { collapsible?: boolea
                     <>
                       created <span className="to">{fmt(c.name, c.to)}</span>
                     </>
-                  ) : typeof c.to === "object" && c.to !== null ? (
+                  ) : typeof c.to === "object" && c.to !== null && (event.vars[c.name]?.kind !== "dynamic" || isRefValue(c.to)) ? (
                     <>updated</>
                   ) : (
                     <>

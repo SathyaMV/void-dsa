@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { CATEGORIES, TOPICS } from "../../content/topics";
 import { LANGUAGES, type LanguageId } from "../../engine/types";
-import { useApp, type View } from "../../state/store";
+import { confirmDiscard } from "../editor/CodePanel";
+import { approachesFor, codeKey, useApp, type View } from "../../state/store";
 import { useCurrent } from "../hooks";
 import { IconCheck, IconClose, IconMenu, IconMoon, IconSplit, IconSun } from "../icons";
 
@@ -70,7 +71,13 @@ export function Selectors({ withProblem = false }: { withProblem?: boolean }) {
   const lang = useApp((s) => s.lang);
   const setLang = useApp((s) => s.setLang);
   const selectApproach = useApp((s) => s.selectApproach);
+  const customApproaches = useApp((s) => s.customApproaches);
+  const userCode = useApp((s) => s.userCode);
   const { problem, approach } = useCurrent();
+  const all = approachesFor(problem.id, customApproaches);
+  const builtins = all.filter((a) => !a.custom);
+  const mine = all.filter((a) => a.custom);
+  const edited = (id: string) => userCode[codeKey(problem.id, id, lang)] !== undefined;
   return (
     <div className="selectors">
       {withProblem && (
@@ -81,7 +88,7 @@ export function Selectors({ withProblem = false }: { withProblem?: boolean }) {
       )}
       <label className="select">
         <span className="select__label">Language</span>
-        <select value={lang} onChange={(e) => setLang(e.target.value as LanguageId)} data-testid="lang-select">
+        <select value={lang} onChange={(e) => confirmDiscard() && setLang(e.target.value as LanguageId)} data-testid="lang-select">
           {LANGUAGES.map((l) => (
             <option key={l.id} value={l.id}>
               {l.label}
@@ -91,12 +98,33 @@ export function Selectors({ withProblem = false }: { withProblem?: boolean }) {
       </label>
       <label className="select">
         <span className="select__label">Approach</span>
-        <select value={approach.id} onChange={(e) => selectApproach(e.target.value)} data-testid="approach-select" disabled={problem.approaches.length < 2}>
-          {problem.approaches.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.label}
-            </option>
-          ))}
+        <select value={approach.id} onChange={(e) => confirmDiscard() && selectApproach(e.target.value)} data-testid="approach-select" disabled={all.length < 2}>
+          {mine.length ? (
+            <>
+              <optgroup label="Approaches">
+                {builtins.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.label}
+                    {edited(a.id) ? " ✎" : ""}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Your approaches">
+                {mine.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.label}
+                  </option>
+                ))}
+              </optgroup>
+            </>
+          ) : (
+            builtins.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.label}
+                {edited(a.id) ? " ✎" : ""}
+              </option>
+            ))
+          )}
         </select>
       </label>
     </div>
@@ -155,7 +183,7 @@ export function TopicDrawer({ open, onClose }: { open: boolean; onClose: () => v
                         <button
                           className={`topic ${t.id === topicId ? "is-active" : ""}`}
                           onClick={() => {
-                            selectTopic(t.id, view);
+                            if (confirmDiscard()) selectTopic(t.id, view);
                             onClose();
                           }}
                           data-topic={t.id}

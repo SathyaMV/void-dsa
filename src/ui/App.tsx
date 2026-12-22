@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useApp, type MobileTab } from "../state/store";
 import { Controls } from "./controls/Controls";
 import { CodePanel } from "./editor/CodePanel";
+import { TestsCard } from "./editor/TestsCard";
 import { ExplanationPanel } from "./explain/ExplanationPanel";
 import { useAutoClear, useCurrent, useLayoutMode, usePlayback } from "./hooks";
 import { InputEditor } from "./input/InputEditor";
@@ -75,6 +76,10 @@ function VizSide() {
       <details className="card" open>
         <summary>Input</summary>
         <InputEditor />
+      </details>
+      <details className="card" data-testid="tests-card">
+        <summary>Check your code</summary>
+        <TestsCard />
       </details>
       <details className="card">
         <summary>Complexity</summary>
@@ -167,6 +172,10 @@ function MobileLayout() {
             <details className="card">
               <summary>Input</summary>
               <InputEditor />
+            </details>
+            <details className="card">
+              <summary>Check your code</summary>
+              <TestsCard />
             </details>
             <details className="card">
               <summary>Complexity</summary>

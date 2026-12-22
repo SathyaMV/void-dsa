@@ -41,7 +41,9 @@ export type TypeKind =
   | "tree"
   | "trie"
   | "entry"
-  | "buckets";
+  | "buckets"
+  /** A value captured from running the learner's own code (tagged RValue); see VarEntry.typeLabel. */
+  | "dynamic";
 
 export interface VarEntry {
   readonly value: Value;
@@ -55,6 +57,8 @@ export interface VarEntry {
   readonly alt?: Readonly<Partial<Record<LanguageId, Value>>>;
   /** The variable doesn't exist in these languages at this step (e.g. a Python loop that never ran). */
   readonly absentIn?: readonly LanguageId[];
+  /** Type as the running language reported it (for "dynamic" values). */
+  readonly typeLabel?: string;
 }
 
 export type VarMap = Readonly<Record<string, VarEntry>>;

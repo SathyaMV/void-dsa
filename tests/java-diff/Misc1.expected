@@ -1,0 +1,18 @@
+a2 default1 2
+2 3 3
+SML
+{zeta=9, alpha=2, mid=3} [zeta, alpha, mid] [9, 2, 3]
+...
+.X.
+...
+true false Q 8 5
+53 5 5
+kadane 10
+[[1], [1, 1], [1, 2, 1], [1, 3, 3, 1], [1, 4, 6, 4, 1]]
+[apple, fig, pear] apple
+2.3333333333333335 2 0.33333334
+true false false
+2432902008176640000
+1932053504
+-2 -2
+true 30817 3105 994
