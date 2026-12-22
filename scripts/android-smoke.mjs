@@ -25,6 +25,16 @@ let device;
  * old target per process, so a new connection is the reliable way back in.
  */
 async function attach() {
+  if (process.env.SMOKE_URL) {
+    // Local check of this script's flow in a phone-sized Chromium.
+    const { chromium, devices } = await import("playwright");
+    const executablePath = process.env.PW_CHROME_PATH;
+    const browser = await chromium.launch(executablePath ? { executablePath, args: ["--no-sandbox"] } : {});
+    page = await (await browser.newContext({ ...devices["Pixel 7"] })).newPage();
+    await page.goto(process.env.SMOKE_URL);
+    page.setDefaultTimeout(30_000);
+    return page;
+  }
   await device?.close().catch(() => {});
   [device] = await android.devices();
   if (!device) throw new Error("No Android device found (adb devices is empty).");
@@ -54,19 +64,24 @@ async function step(name, fn) {
   }
 }
 try {
-  report.webview = adb("shell", "dumpsys package com.google.android.webview | grep versionName").split("\n")[0].trim();
-  adb("shell", "am", "start", "-W", "-n", `${PKG}/.MainActivity`);
-  await sleep(5000);
+  if (!process.env.SMOKE_URL) report.webview = adb("shell", "dumpsys package com.google.android.webview | grep versionName").split("\n")[0].trim();
+  if (!process.env.SMOKE_URL) {
+    adb("shell", "am", "start", "-W", "-n", `${PKG}/.MainActivity`);
+    await sleep(5000);
+  }
   await attach();
 
   await step("lesson", () => page.waitForSelector("[data-testid=lesson] h1"));
   report.lesson = true;
   report.console.push(`${stamp()} lesson shown; idling 15s`);
-  await sleep(15_000);
+  await sleep(process.env.SMOKE_URL ? 500 : 15_000);
   report.console.push(`${stamp()} idle done, page closed=${page.isClosed()}`);
   await step("visualize", async () => {
     report.console.push(`${stamp()} clicking visualize`);
     if (await page.$("[data-testid=view-visualize]")) await page.click("[data-testid=view-visualize]");
+    // On a phone the panels are tabs; the visualization lives in "Visual".
+    const visualTab = await page.$("[role=tab]:text-is('Visual')");
+    if (visualTab) await visualTab.click();
     await page.waitForSelector("[data-testid=viz]");
   });
   report.visualize = true;
@@ -75,6 +90,9 @@ try {
 
   const runOriginal = async (lang, timeout) => step(lang, async () => {
     await page.click("[role=tab]:has-text('Code')");
+    // Leave any edit in progress (unchanged code) before switching language.
+    const cancel = await page.$("[data-testid=cancel-edit]");
+    if (cancel) await cancel.click();
     await page.selectOption("[data-testid=lang-select]", lang);
     await page.click("[data-testid=edit-code]");
     await page.click("[data-testid=run-code]");
