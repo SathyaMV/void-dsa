@@ -241,7 +241,8 @@ jobs:
               grep -qi "$word" "$img.txt" || { echo "::error::'$word' not found on $img"; exit 1; }
             done
           }
-          check shots/windows-smoke.png "VoidDSA" "Binary Search" "Return the index"
+          # The Windows smoke test ends after editing and running Python code.
+          check shots/windows-smoke.png "VoidDSA" "Binary Search" "def binary_search" "Step 1 of"
           check shots/android-launch.png "Binary Search" "Concept"
           echo "Both apps rendered the expected screens."
 
