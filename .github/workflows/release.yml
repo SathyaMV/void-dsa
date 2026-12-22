@@ -25,15 +25,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
@@ -54,8 +54,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -87,14 +87,14 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Installed app failed its smoke test" }
           $u = Start-Process -FilePath "$dir\Uninstall VoidDSA.exe" -ArgumentList "/S" -Wait -PassThru
           Write-Output "Uninstaller exit code: $($u.ExitCode)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: |
             release/VoidDSA-Setup-*.exe
             release/VoidDSA-*-win-x64.zip
           retention-days: 30
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-smoke
           path: windows-smoke.png
@@ -105,12 +105,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
@@ -142,7 +142,7 @@ jobs:
           APK=android/app/build/outputs/apk/release/app-release.apk
           $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/apksigner verify --print-certs "$APK" | grep -i "SHA-1"
           cp "$APK" "VoidDSA-$(node -p "require('./package.json').version").apk"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android
           path: VoidDSA-*.apk
@@ -153,7 +153,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: android
       - name: Enable KVM
@@ -178,8 +178,7 @@ jobs:
             adb shell uiautomator dump /sdcard/ui.xml && adb pull /sdcard/ui.xml ui.xml || true
             adb logcat -d > logcat.txt
             if grep -q "FATAL EXCEPTION" logcat.txt; then grep -A 30 "FATAL EXCEPTION" logcat.txt; exit 1; fi
-            grep -q "Visualize it step by step" ui.xml && echo "WebView rendered the Binary Search lesson" || echo "::warning::Lesson text not found in the accessibility dump; check android-launch.png"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: android-test
@@ -189,12 +188,42 @@ jobs:
             logcat.txt
           retention-days: 30
 
+  # Reads the text on both apps' screenshots, so a blank or broken screen fails the release.
+  verify-screens:
+    needs: [windows, android-test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-smoke
+          path: shots
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-test
+          path: shots
+      - name: Install OCR
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr >/dev/null
+      - name: Check what each app shows
+        run: |
+          check() {
+            img="$1"; shift
+            tesseract "$img" - 2>/dev/null > "$img.txt"
+            echo "----- $img -----"; tr -s '\n' < "$img.txt" | head -40
+            for word in "$@"; do
+              grep -qi "$word" "$img.txt" || { echo "::error::'$word' not found on $img"; exit 1; }
+            done
+          }
+          check shots/windows-smoke.png "VoidDSA" "Binary Search" "Return the index"
+          check shots/android-launch.png "Binary Search" "Concept"
+          echo "Both apps rendered the expected screens."
+
   publish:
-    needs: [windows, android, android-test]
+    needs: [windows, android, android-test, verify-screens]
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Release tag
         id: tag
         run: |
@@ -203,7 +232,7 @@ jobs:
             echo "::error::Tag $t already exists. Bump the version in package.json first."; exit 1
           fi
           echo "name=$t" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist-artifacts
       - name: Publish GitHub Release
