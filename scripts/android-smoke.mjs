@@ -7,52 +7,36 @@
  */
 import { writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { chromium } from "playwright";
+import { _android as android } from "playwright";
 
 const [reportPath = "android-smoke.json", shotPath = "android-smoke.png"] = process.argv.slice(2);
 const PKG = "com.voiddsa.app";
 const adb = (...args) => execFileSync("adb", args, { encoding: "utf8" }).trim();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const t0 = Date.now();
+const stamp = () => `${((Date.now() - t0) / 1000).toFixed(1)}s`;
 const report = { webview: "", lesson: false, visualize: false, steps: 0, editedJava: false, python: false, reattached: 0, console: [], errors: [] };
 let page;
-let browser;
-let forwardedPid = "";
+let device;
 
 /**
- * Connects to the app's WebView over the DevTools protocol (debug build) and
- * returns its live page. Android can destroy and recreate the WebView (same
- * process, new page), so callers ask again whenever the page has gone away.
+ * Attaches to the app's WebView with a fresh driver connection. Android can
+ * destroy and recreate the WebView in the same process; Playwright caches the
+ * old target per process, so a new connection is the reliable way back in.
  */
 async function attach() {
-  for (let tries = 0; tries < 60; tries++) {
-    const pid = adb("shell", "pidof", PKG).split(/\s+/)[0] ?? "";
-    if (pid && pid !== forwardedPid) {
-      await browser?.close().catch(() => {});
-      browser = undefined;
-      adb("forward", "tcp:9333", `localabstract:webview_devtools_remote_${pid}`);
-      forwardedPid = pid;
-    }
-    if (pid) {
-      try {
-        browser ??= await chromium.connectOverCDP("http://127.0.0.1:9333");
-        const pages = browser.contexts().flatMap((c) => c.pages()).filter((p) => !p.isClosed());
-        const live = pages.at(-1);
-        if (live && live !== page) {
-          page = live;
-          page.setDefaultTimeout(30_000);
-          page.on("console", (m) => m.type() === "error" && report.console.push(m.text().slice(0, 300)));
-          page.on("pageerror", (e) => report.console.push(`pageerror: ${String(e).slice(0, 300)}`));
-          page.on("crash", () => report.console.push("renderer crashed"));
-          return page;
-        }
-      } catch {
-        await browser?.close().catch(() => {});
-        browser = undefined;
-      }
-    }
-    await sleep(2000);
-  }
-  throw new Error("Could not attach to the VoidDSA WebView.");
+  await device?.close().catch(() => {});
+  [device] = await android.devices();
+  if (!device) throw new Error("No Android device found (adb devices is empty).");
+  const webview = await device.webView({ pkg: PKG }, { timeout: 90_000 });
+  page = await webview.page();
+  page.setDefaultTimeout(30_000);
+  report.console.push(`${stamp()} attached`);
+  page.on("console", (m) => m.type() === "error" && report.console.push(`${stamp()} ${m.text().slice(0, 300)}`));
+  page.on("pageerror", (e) => report.console.push(`${stamp()} pageerror: ${String(e).slice(0, 300)}`));
+  page.on("crash", () => report.console.push(`${stamp()} renderer crashed`));
+  page.on("close", () => report.console.push(`${stamp()} page closed`));
+  return page;
 }
 
 /** Runs a step; if the page went away, re-attaches and retries (twice at most). */
@@ -63,7 +47,7 @@ async function step(name, fn) {
     } catch (e) {
       if (attempt >= 2 || !/closed|crash|Target/i.test(String(e))) throw e;
       report.reattached++;
-      report.console.push(`${name}: ${String(e).split("\n")[0]}; re-attaching`);
+      report.console.push(`${stamp()} ${name}: ${String(e).split("\n")[0]}; re-attaching`);
       await sleep(3000);
       await attach();
     }
@@ -77,7 +61,11 @@ try {
 
   await step("lesson", () => page.waitForSelector("[data-testid=lesson] h1"));
   report.lesson = true;
+  report.console.push(`${stamp()} lesson shown; idling 15s`);
+  await sleep(15_000);
+  report.console.push(`${stamp()} idle done, page closed=${page.isClosed()}`);
   await step("visualize", async () => {
+    report.console.push(`${stamp()} clicking visualize`);
     if (await page.$("[data-testid=view-visualize]")) await page.click("[data-testid=view-visualize]");
     await page.waitForSelector("[data-testid=viz]");
   });
@@ -114,5 +102,5 @@ try {
 const ok = report.lesson && report.visualize && report.steps > 0 && report.editedJava && report.python && report.errors.length === 0;
 writeFileSync(reportPath, JSON.stringify({ ok, ...report }, null, 2));
 console.log(JSON.stringify({ ok, ...report }));
-await browser?.close().catch(() => {});
+await device?.close().catch(() => {});
 process.exit(ok ? 0 : 1);
