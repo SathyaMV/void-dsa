@@ -201,7 +201,7 @@ jobs:
             adb uninstall com.voiddsa.app
             adb install -r app-debug.apk
             adb logcat -c
-            node scripts/android-smoke.mjs android-smoke.json android-smoke.png || (adb logcat -d > logcat-debug.txt; grep -iE "chromium|webview|AndroidRuntime|crash|signal|libc|FATAL" logcat-debug.txt | tail -60; exit 1)
+            node scripts/android-smoke.mjs android-smoke.json android-smoke.png; echo "smoke=$?" > smoke-status.txt; adb logcat -d > logcat-debug.txt; grep -E "ActivityTaskManager|Capacitor|AndroidRuntime|Renderer|render process|cr_AwContents" logcat-debug.txt | grep -v "^.*Capacitor/Console" | tail -50; grep -q "smoke=0" smoke-status.txt
       - uses: actions/upload-artifact@v7
         if: always()
         with:
